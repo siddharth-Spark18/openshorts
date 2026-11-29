@@ -50,6 +50,10 @@ RUN if [ "$GPU" = "1" ]; then LOCK=requirements-gpu.lock; else LOCK=requirements
  && pip check \
  && pip install --no-index --no-deps -q -r requirements.txt -r requirements-billing.txt
 
+# Keep Kokoro separate so voice-only updates reuse the main dependency layers.
+COPY requirements-kokoro.lock ./
+RUN pip install --no-cache-dir --no-deps -r requirements-kokoro.lock && pip check
+
 # PyTorch's C++ headers and static build metadata are unnecessary for inference.
 # Remove them in the builder before copying the environment into the final image.
 RUN if [ "$GPU" != "1" ]; then \
@@ -136,6 +140,13 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 RUN pip install --upgrade --pre --no-cache-dir "yt-dlp[default]>=2026.11.23" bgutil-ytdlp-pot-provider
 
 # Copy application code
+# Pinned, quantized Kokoro model for low-memory local skit voices.
+RUN mkdir -p /opt/openshorts/kokoro \
+ && curl -fsSL --retry 3 https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx -o /opt/openshorts/kokoro/kokoro-v1.0.int8.onnx \
+ && curl -fsSL --retry 3 https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin -o /opt/openshorts/kokoro/voices-v1.0.bin \
+ && echo '6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb  /opt/openshorts/kokoro/kokoro-v1.0.int8.onnx' | sha256sum -c - \
+ && echo 'bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  /opt/openshorts/kokoro/voices-v1.0.bin' | sha256sum -c -
+
 COPY . .
 
 # Every ffmpeg the app starts goes through bin/ffmpeg, which caps its decoder

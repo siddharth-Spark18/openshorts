@@ -17,3 +17,9 @@ An Instagram professional account and a Meta app with Instagram Login are requir
 ## Operations
 
 An upload whose outcome is uncertain is not automatically repeated; check the destination account to avoid duplicates. Once you have verified that a video was not published, the story's retry control can clear the uncertain state. Automatic production stops after an error and can be retried from the project. Each re-render creates a new video version and a separate library item; previous exports remain available. The queue is persisted, and only one skit renders at a time; rendering requires at least 2 GB of free disk. The project target is a pacing goal, not a guarantee of successful posts. Gemini, Google, and Meta availability, credentials, account eligibility, and quotas still apply.
+
+## Kokoro offline voices
+
+Choose **Kokoro offline voices** in a project's Voices tab and select the two English character voices. The quantized model runs on the server CPU without an API key. Each render starts a separate, two-thread speech process and releases its memory after synthesis. Existing renders do not change; render a new version to hear the selected voices. Kokoro does not provide Hindi voices in this configuration. The first Docker build downloads the pinned model files, adding about 115 MB; generation speed depends on server load. If voice generation fails, the project reports an error instead of silently switching voices.
+
+For a non-Docker installation, install `requirements-kokoro.lock` alongside the main requirements and set `KOKORO_MODEL_DIR` to a directory containing the upstream `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin` model files. See the [Kokoro ONNX release](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0).

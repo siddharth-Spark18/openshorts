@@ -289,7 +289,8 @@ def install(app, password, library):
     @app.put('/api/factory/channels/{channel_id}/voice')
     def update_factory_voice(channel_id: UUID, body: FactoryVoiceSettings):
         import factory_tts
-        if body.provider not in {'offline', 'google'} or body.voice_one not in factory_tts.VOICES or body.voice_two not in factory_tts.VOICES:
+        valid_voices = factory_tts.KOKORO_VOICES if body.provider == 'kokoro' else factory_tts.VOICES
+        if body.provider not in {'offline', 'google', 'kokoro'} or body.voice_one not in valid_voices or body.voice_two not in valid_voices:
             raise HTTPException(400, 'Choose a valid voice provider and voices.')
         with jobs_db._conn() as con:
             if not con.execute('SELECT 1 FROM factory_channels WHERE id=?', (str(channel_id),)).fetchone():
@@ -441,7 +442,7 @@ def install(app, password, library):
         import factory_tts
         status, error = 'failed', 'Rendering was interrupted. Try again.'
         try:
-            if voice_settings and voice_settings['provider'] == 'google':
+            if voice_settings and voice_settings['provider'] in {'google', 'kokoro'}:
                 await asyncio.to_thread(factory_render.render, script, output, voice_settings=voice_settings)
             else:
                 await asyncio.to_thread(factory_render.render, script, output)

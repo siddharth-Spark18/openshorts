@@ -5,6 +5,7 @@ import { apiJson } from '../lib/api';
 const types = { gaming_clips: 'Gaming highlights', workplace_skits: 'Workplace skits' };
 const statuses = { needs_review: 'Needs review', approved: 'Approved', rejected: 'Rejected' };
 const voiceNames = { 'en-US-Neural2-F': 'Voice F', 'en-US-Neural2-D': 'Voice D', 'en-US-Neural2-C': 'Voice C', 'en-US-Neural2-J': 'Voice J' };
+const kokoroVoiceNames = { af_heart: 'Heart', af_bella: 'Bella', am_adam: 'Adam', am_michael: 'Michael' };
 
 function VoiceSettings({ channel, busy, save }) {
   const [provider, setProvider] = useState(channel.voice_settings.provider);
@@ -13,12 +14,12 @@ function VoiceSettings({ channel, busy, save }) {
   return <form className="space-y-4" onSubmit={e => { e.preventDefault(); save(channel.id, { provider, voice_one: voiceOne, voice_two: voiceTwo }); }}>
     <div><h3 className="text-ink font-semibold">Character voices</h3><p className="text-sm text-muted mt-1">Choose how dialogue is spoken when the next video is rendered.</p></div>
     <label className="block text-sm text-ink" htmlFor={`voice-provider-${channel.id}`}>Voice engine</label>
-    <select id={`voice-provider-${channel.id}`} className="input-field w-full" value={provider} onChange={e => setProvider(e.target.value)}>
-      <option value="offline">Basic offline voices</option><option value="google">Google Cloud Neural2</option>
+    <select id={`voice-provider-${channel.id}`} className="input-field w-full" value={provider} onChange={e => { const next = e.target.value; setProvider(next); setVoiceOne(next === 'kokoro' ? 'af_heart' : 'en-US-Neural2-F'); setVoiceTwo(next === 'kokoro' ? 'am_adam' : 'en-US-Neural2-D'); }}>
+      <option value="offline">Basic offline voices</option><option value="kokoro">Kokoro offline voices</option><option value="google">Google Cloud Neural2</option>
     </select>
-    {provider === 'google' && <>
-      <div className="grid sm:grid-cols-2 gap-4">{[[voiceOne, setVoiceOne, 'First character'], [voiceTwo, setVoiceTwo, 'Second character']].map(([value, setter, label]) => <label key={label} className="text-sm text-ink space-y-2"><span className="block">{label}</span><select className="input-field w-full" value={value} onChange={e => setter(e.target.value)}>{Object.entries(voiceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>)}</div>
-      <p className="text-sm text-muted">Requires Google Cloud Text-to-Speech credentials and billing setup. This workspace limits requests to 750,000 characters per UTC month; other Google usage is not included.</p>
+    {provider !== 'offline' && <>
+      <div className="grid sm:grid-cols-2 gap-4">{[[voiceOne, setVoiceOne, 'First character'], [voiceTwo, setVoiceTwo, 'Second character']].map(([value, setter, label]) => <label key={label} className="text-sm text-ink space-y-2"><span className="block">{label}</span><select className="input-field w-full" value={value} onChange={e => setter(e.target.value)}>{Object.entries(provider === 'kokoro' ? kokoroVoiceNames : voiceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>)}</div>
+      <p className="text-sm text-muted">{provider === 'kokoro' ? 'Runs locally on the server using English voices. No speech API key is required.' : 'Requires Google Cloud Text-to-Speech credentials and billing setup. This workspace limits requests to 750,000 characters per UTC month; other Google usage is not included.'}</p>
     </>}
     <button className="btn-ghost px-4 py-2" disabled={busy}>Save voices</button>
   </form>;

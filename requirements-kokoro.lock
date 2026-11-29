@@ -1,0 +1,8 @@
+# Additional pinned dependencies for optional local skit speech.
+# numpy, onnxruntime, attrs and typing-extensions are in the main locks.
+kokoro-onnx==0.6.1
+espeakng-loader==0.2.4
+phonemizer==3.6.0
+dlinfo==2.0.0
+joblib==1.6.0
+cloudpickle==3.1.3

@@ -50,3 +50,18 @@ with wave.open(p, 'wb') as out:
     result = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
                              '-of', 'default=nw=1:nk=1', str(output)], capture_output=True, text=True, check=True)
     assert float(result.stdout.strip()) >= 1
+
+
+def test_kokoro_batches_lines_by_speaker_and_surfaces_failure(tmp_path, monkeypatch):
+    import json
+    import factory_tts
+    calls = []
+    def fail(command, **kwargs):
+        calls.append(json.loads(kwargs['input']))
+        raise subprocess.CalledProcessError(1, command)
+    monkeypatch.setattr(factory_render.subprocess, 'run', fail)
+    with pytest.raises(factory_tts.SpeechError, match='Kokoro'):
+        factory_render.render('Boss: Hello.\nWorker: Hi.\nBoss: Welcome.', tmp_path / 'out.mp4',
+            voice_settings={'provider': 'kokoro', 'voice_one': 'af_heart', 'voice_two': 'am_adam'})
+    assert [item['voice'] for item in calls[0]] == ['af_heart', 'am_adam', 'af_heart']
+    assert not (tmp_path / 'out.mp4').exists()

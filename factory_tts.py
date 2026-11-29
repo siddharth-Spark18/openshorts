@@ -13,6 +13,7 @@ import jobs_db
 
 MONTHLY_LIMIT = 750_000
 VOICES = {'en-US-Neural2-F', 'en-US-Neural2-D', 'en-US-Neural2-C', 'en-US-Neural2-J'}
+KOKORO_VOICES = {'af_heart', 'af_bella', 'am_adam', 'am_michael'}
 
 
 class SpeechError(Exception):

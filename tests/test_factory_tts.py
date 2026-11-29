@@ -57,3 +57,17 @@ def test_project_voice_selection_is_private_and_persistent(tmp_path, monkeypatch
     assert client.put(f'/api/factory/channels/{project}/voice', json=settings).status_code == 200
     jobs_db.init_db()
     assert client.get('/api/factory/channels').json()['channels'][0]['voice_settings'] == settings
+
+
+def test_kokoro_voices_are_project_scoped_and_validated(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
+    jobs_db.init_db()
+    app = FastAPI()
+    install(app, 'password', ClipLibrary(tmp_path / 'library'))
+    client = TestClient(app, follow_redirects=False)
+    client.post('/owner/login', data={'password': 'password'})
+    project = client.post('/api/factory/channels', json={'name': 'Office', 'content_type': 'workplace_skits'}).json()['id']
+    voices = {'provider': 'kokoro', 'voice_one': 'af_heart', 'voice_two': 'am_adam'}
+    assert client.put(f'/api/factory/channels/{project}/voice', json=voices).status_code == 200
+    assert client.get('/api/factory/channels').json()['channels'][0]['voice_settings'] == voices
+    assert client.put(f'/api/factory/channels/{project}/voice', json={**voices, 'voice_one': 'en-US-Neural2-F'}).status_code == 400

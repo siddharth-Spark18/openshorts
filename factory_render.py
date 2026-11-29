@@ -1,6 +1,7 @@
 """Low-resource, offline illustrated skit renderer for the owner workspace."""
 import re
 import array
+import json
 import subprocess
 import sys
 import tempfile
@@ -129,6 +130,21 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
         temp = Path(temporary)
         speakers = {}
         segments = []
+        if voice_settings and voice_settings['provider'] == 'kokoro':
+            import factory_tts
+            voice_by_speaker = {}
+            requests = []
+            for idx, (speaker, text) in enumerate(lines):
+                speaker_id = voice_by_speaker.setdefault(speaker.lower(), len(voice_by_speaker))
+                voice = voice_settings['voice_one'] if speaker_id % 2 == 0 else voice_settings['voice_two']
+                if voice not in factory_tts.KOKORO_VOICES:
+                    raise factory_tts.SpeechError('Invalid Kokoro voice.')
+                requests.append({'text': text, 'voice': voice, 'path': str(temp / f'{idx}.wav')})
+            try:
+                subprocess.run([sys.executable, str(Path(__file__).with_name('factory_kokoro.py'))],
+                               input=json.dumps(requests).encode(), check=True, timeout=600, capture_output=True)
+            except (subprocess.SubprocessError, OSError) as exc:
+                raise factory_tts.SpeechError('Kokoro voice generation failed. Check the model installation and server memory.') from exc
         for idx, (speaker, text) in enumerate(lines):
             speaker_id = speakers.setdefault(speaker.lower(), len(speakers))
             wav, segment = temp / f'{idx}.wav', temp / f'{idx}.mp4'
@@ -136,7 +152,7 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                 import factory_tts
                 voice = voice_settings['voice_one'] if speaker_id % 2 == 0 else voice_settings['voice_two']
                 factory_tts.synthesize(text, wav, voice)
-            else:
+            elif not voice_settings or voice_settings['provider'] != 'kokoro':
                 subprocess.run([speech_command, '-s', '155', '-p', str(40 + (speaker_id % 4) * 12),
                                 '-w', str(wav)], input=text.encode('utf-8'), check=True, timeout=60, capture_output=True)
             captions = _caption_chunks(text)
