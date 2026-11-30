@@ -111,3 +111,19 @@ def test_emotion_directions_are_not_spoken_and_closeups_differ(tmp_path):
     factory_render._draw_frame(wide, 'Office', 'Employee', 'Again?', 1, cast=cast)
     factory_render._draw_frame(close, 'Office', 'Employee', 'Again?', 1, cast=cast, shot='close', emotion='surprised')
     assert ImageChops.difference(Image.open(wide), Image.open(close)).getbbox()
+
+
+def test_every_shot_draws_only_the_current_speaker(tmp_path, monkeypatch):
+    drawn = []
+    original = factory_render._character
+    def track(draw, center, identity, active, mouth_open, gesture, blink, **kwargs):
+        drawn.append((center, identity, active))
+        return original(draw, center, identity, active, mouth_open, gesture, blink, **kwargs)
+    monkeypatch.setattr(factory_render, '_character', track)
+    cast = [('Gary', 0), ('Kevin', 1), ('Boss', 2)]
+    for index, name in enumerate(('Gary', 'Kevin', 'Boss')):
+        for shot in ('wide', 'close'):
+            drawn.clear()
+            factory_render._draw_frame(tmp_path / f'{name}-{shot}.png', 'Office', name, 'Hello', index, cast=cast, shot=shot)
+            assert len(drawn) == 1
+            assert drawn[0][0] == 360 and drawn[0][2]

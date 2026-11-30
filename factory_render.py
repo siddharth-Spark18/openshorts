@@ -69,13 +69,6 @@ def _draw_office(draw):
     draw.line((632, 734, 632, 648), fill='#506e5a', width=7)
     for box in ((590, 625, 633, 676), (630, 610, 670, 664), (598, 669, 634, 707), (631, 661, 671, 704)):
         draw.ellipse(box, fill='#668b70')
-    # Desk, keyboard and coffee cup.
-    _rounded(draw, (18, 704, 702, 743), 9, '#69534d')
-    draw.rectangle((35, 742, 686, 1280), fill='#9e7e69')
-    _rounded(draw, (260, 677, 453, 707), 8, '#314451')
-    draw.rectangle((283, 640, 432, 682), fill='#536a71')
-    _rounded(draw, (536, 672, 564, 704), 4, '#f1e7d8')
-    draw.arc((554, 677, 576, 697), 270, 90, fill='#f1e7d8', width=5)
 
 
 def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mouth_shape=None, emotion="neutral"):
@@ -86,9 +79,13 @@ def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mo
     skin, shirt, hair = skins[identity % 4], shirts[identity % 4], hairs[identity % 4]
     # Small shifts in the speaking pose make the silhouette feel less static.
     x = center + (4 if active and gesture else 0)
-    # Seat, torso and two arms. Raised hand varies while speaking.
-    _rounded(draw, (x-115, 466, x+115, 718), 39, '#5d6268')
-    _rounded(draw, (x-98, 520, x+98, 709), 40, shirt)
+    # Standing upper body and arms; gestures change while the person speaks.
+    # Legs behind the torso make the neutral pose read as standing.
+    _rounded(draw, (x-76, 678, x-8, 949), 22, '#384653')
+    _rounded(draw, (x+8, 678, x+76, 949), 22, '#384653')
+    _rounded(draw, (x-87, 926, x-8, 958), 12, '#2c343c')
+    _rounded(draw, (x+8, 926, x+87, 958), 12, '#2c343c')
+    _rounded(draw, (x-98, 520, x+98, 730), 40, shirt)
     draw.line((x-68, 564, x-121, 653), fill=shirt, width=39)
     draw.line((x+68, 564, x+121, 628 if gesture else 665), fill=shirt, width=39)
     draw.ellipse((x-132, 639, x-105, 668), fill=skin)
@@ -130,35 +127,20 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
     image = Image.new('RGB', (720, 1280))
     d = ImageDraw.Draw(image)
     _draw_office(d)
-    cast = cast or [(speaker, index)]
-    other = next(((name, ident) for name, ident in cast if ident != index), None)
-    # Keep the two characters on consistent sides across their dialogue turns.
-    participants = sorted([(speaker, index)] + ([other] if other else []), key=lambda entry: entry[1])
-    for slot, (name, ident) in enumerate(participants):
-        center = (220, 500)[slot] if len(participants) > 1 else 360
-        active = ident == index
-        if active:
-            d.ellipse((center-124, 292, center+124, 645), fill='#e7ded0')
-        # A speaker's appearance is deterministic even if dialogue order changes.
-        profile = int.from_bytes(hashlib.sha256(name.casefold().encode()).digest()[:2], 'big')
-        _character(d, center, profile, active, mouth_open if active else False,
-                   gesture if active else False, blink if active else False,
-                   mouth_shape=mouth_shape if active else 0, emotion=emotion if active else 'neutral')
-        label = name.strip()[:18].upper()
-        bbox = d.textbbox((0, 0), label, font=_font(17))
-        width = min(216, max(70, bbox[2] + 28))
-        _rounded(d, (center-width//2, 263, center+width//2, 294), 13,
-                 '#273b4b' if active else '#72817e')
-        d.text((center-width//2+14, 269), label, font=_font(17), fill='#ffffff')
-    # Fill the vertical frame with the scene while keeping the cast in view.
-    if shot in {'close', 'reaction'}:
-        focus = next((i for i, (_, ident) in enumerate(participants)
-                      if (ident != index if shot == 'reaction' and len(participants) > 1 else ident == index)), 0)
-        center = (220, 500)[focus] if len(participants) > 1 else 360
-        scale = 1.55
-        image = image.resize((1116, 1984), Image.Resampling.LANCZOS)
-        left = max(0, min(396, int(center * scale - 360)))
-        image = image.crop((left, 105, left + 720, 1385))
+    # Show only the character whose dialogue is being heard. Avoid inventing
+    # seated locations or showing a listener speaking during reaction cuts.
+    center = 360
+    profile = int.from_bytes(hashlib.sha256(speaker.casefold().encode()).digest()[:2], 'big')
+    _character(d, center, profile, True, mouth_open, gesture, blink,
+               mouth_shape=mouth_shape, emotion=emotion)
+    label = speaker.strip()[:18].upper()
+    bbox = d.textbbox((0, 0), label, font=_font(17))
+    width = min(216, max(70, bbox[2] + 28))
+    _rounded(d, (center-width//2, 263, center+width//2, 294), 13, '#273b4b')
+    d.text((center-width//2+14, 269), label, font=_font(17), fill='#ffffff')
+    # Alternate framing sizes while keeping the speaker centered in every shot.
+    if shot == 'close':
+        image = image.resize((1116, 1984), Image.Resampling.LANCZOS).crop((198, 105, 918, 1385))
     else:
         image = image.resize((864, 1536), Image.Resampling.LANCZOS).crop((72, 0, 792, 1280))
     d = ImageDraw.Draw(image)
@@ -315,8 +297,7 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                 gesture = bool((n // 8) % 2)
                 blink = n % 23 == 11
                 # Establish the scene before alternating speaker-focused shots.
-                shot = ('reaction' if idx > 0 and len(cast) > 1 and n < 2 else
-                        'wide' if idx == 0 or idx % 3 == 0 else 'close')
+                shot = 'wide' if idx % 3 == 0 else 'close'
                 key = (caption_index, mouth, gesture, blink, shot)
                 if key not in rendered:
                     frame = temp / f'{idx}-frame-{len(rendered)}.png'
