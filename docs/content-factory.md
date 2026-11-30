@@ -1,6 +1,6 @@
 # Content factory setup
 
-Each factory project has its own account connections, creative direction, daily target and publishing mode. Manual mode requires review. Automatic mode creates original workplace skits and publishes approved output without a further review, spaced across the connected accounts. The current visual style uses simple 2D illustrations and synthetic offline speech; it is not a photorealistic or full character-animation system.
+Each factory project has its own account connections, creative direction, daily target and publishing mode. Manual mode requires review. Automatic mode creates original workplace skits and publishes approved output without a further review, spaced across the connected accounts. The CPU renderer uses a two-character illustrated office scene with speaker highlighting, simple mouth, hand and blink animation, and caption cards. It is not a photorealistic or full character-animation system. Re-render existing skits to use the updated graphics.
 
 ## Google Cloud voices
 

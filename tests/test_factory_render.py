@@ -65,3 +65,20 @@ def test_kokoro_batches_lines_by_speaker_and_surfaces_failure(tmp_path, monkeypa
             voice_settings={'provider': 'kokoro', 'voice_one': 'af_heart', 'voice_two': 'am_adam'})
     assert [item['voice'] for item in calls[0]] == ['af_heart', 'am_adam', 'af_heart']
     assert not (tmp_path / 'out.mp4').exists()
+
+
+def test_character_poses_and_speaker_focus_are_visually_distinct(tmp_path):
+    from PIL import Image, ImageChops
+
+    cast = [('Boss', 0), ('Employee', 1)]
+    first = tmp_path / 'first.png'
+    speaking = tmp_path / 'speaking.png'
+    second = tmp_path / 'second.png'
+    factory_render._draw_frame(first, 'The meeting', 'Boss', 'Hello there', 0, cast=cast)
+    factory_render._draw_frame(speaking, 'The meeting', 'Boss', 'Hello there', 0,
+                               mouth_open=True, gesture=True, blink=True, cast=cast)
+    factory_render._draw_frame(second, 'The meeting', 'Employee', 'Hello there', 1, cast=cast)
+    a, b, c = (Image.open(p).convert('RGB') for p in (first, speaking, second))
+    assert ImageChops.difference(a, b).getbbox() is not None
+    assert ImageChops.difference(a, c).getbbox() is not None
+    assert a.size == (720, 1280)
