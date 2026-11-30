@@ -1146,7 +1146,7 @@ function App() {
   // dropped so a reload does not keep forcing the tab.
   const [autopilotConnected, setAutopilotConnected] = useState(null); // connect outcome, see lib/connectReturn.js
   useEffect(() => {
-    const DEEP_LINK_TABS = ['autopilot', 'history', 'settings', 'thumbnails', 'dashboard', 'saasshorts'];
+    const DEEP_LINK_TABS = ['autopilot', 'history', 'settings', 'thumbnails', 'dashboard', 'saasshorts', 'factory'];
     const apply = () => {
       const hash = window.location.hash || '';
       if (!hash.startsWith('#app?')) return;
@@ -1154,6 +1154,8 @@ function App() {
       const tab = params.get('tab');
       if (!tab || !DEEP_LINK_TABS.includes(tab)) return;  // e.g. #app?tutorial=1
       setActiveTab(tab);
+      // Factory project links remain in the URL for refresh and browser history.
+      if (tab === 'factory') return;
       // The connect outcome rides in the query string, not in the hash
       // (lib/connectReturn.js): a cancel also comes back with connected=1.
       if (tab === 'autopilot' && params.get('connected') === '1') {
@@ -1533,6 +1535,9 @@ function App() {
 
   const goToTab = (id) => {
     if (tutorialLock && id !== 'dashboard') return;
+    const params = new URLSearchParams((window.location.hash.split('?')[1] || ''));
+    if (id === 'factory') window.location.hash = '#app?tab=factory';
+    else if (params.get('tab') === 'factory') window.history.replaceState(null, '', '#app');
     setActiveTab(id);
     setNavOpen(false);
   };

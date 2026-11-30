@@ -107,7 +107,7 @@ def install(app, library):
                 raise HTTPException(404, 'Project no longer exists.')
         write_connection(library.root, entry[3], {'refresh_token': token['refresh_token'],
                          'channel_id': channels[0]['id'], 'channel_title': channels[0]['snippet']['title']})
-        return RedirectResponse('/#app?youtube=connected', status_code=303)
+        return RedirectResponse(f'/#app?tab=factory&project={entry[3]}&view=settings', status_code=303)
 
     @app.delete('/api/factory/channels/{channel_id}/youtube/connection')
     def disconnect(channel_id: UUID):

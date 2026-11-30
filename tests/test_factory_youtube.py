@@ -38,7 +38,9 @@ def test_youtube_oauth_is_project_scoped_and_keeps_tokens_private(tmp_path, monk
     assert query['code_challenge_method'] == ['S256']
     assert 'youtube.upload' in query['scope'][0]
     state = query['state'][0]
-    assert client.get('/api/factory/youtube/callback', params={'state': state, 'code': 'example'}).status_code == 303
+    callback = client.get('/api/factory/youtube/callback', params={'state': state, 'code': 'example'})
+    assert callback.status_code == 303
+    assert callback.headers['location'] == f'/#app?tab=factory&project={first}&view=settings'
     assert client.get('/api/factory/youtube/callback', params={'state': state, 'code': 'example'}).status_code == 400
     rows = {p['id']: p for p in client.get('/api/factory/channels').json()['channels']}
     assert rows[first]['connections']['youtube']['channel_title'] == 'My channel'

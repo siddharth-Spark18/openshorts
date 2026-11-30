@@ -1,11 +1,52 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Clapperboard, Film, Plus, Settings2, Sparkles, Youtube } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Clapperboard, Film, FolderOpen, LayoutGrid, ListVideo, Plus, Search, Settings2, Sparkles, Youtube } from 'lucide-react';
 import { apiJson } from '../lib/api';
 
 const types = { gaming_clips: 'Gaming highlights', workplace_skits: 'Workplace skits' };
 const statuses = { needs_review: 'Needs review', approved: 'Approved', rejected: 'Rejected' };
 const voiceNames = { 'en-US-Neural2-F': 'Voice F', 'en-US-Neural2-D': 'Voice D', 'en-US-Neural2-C': 'Voice C', 'en-US-Neural2-J': 'Voice J' };
 const kokoroVoiceNames = { af_heart: 'Heart', af_bella: 'Bella', am_adam: 'Adam', am_michael: 'Michael' };
+
+const stages = [
+  { id: 'ideas', label: 'Ideas' },
+  { id: 'scripts', label: 'Scripts' },
+  { id: 'videos', label: 'Video review' },
+  { id: 'published', label: 'Published' },
+];
+
+function storyStage(idea) {
+  if (idea.youtube_publication_status === 'published' || idea.instagram_publication_status === 'published') return 'published';
+  if (idea.video_ready === 1) return 'videos';
+  if (idea.script || idea.status === 'approved') return 'scripts';
+  return 'ideas';
+}
+
+function storyLabel(idea) {
+  if (idea.render_status === 'failed' || idea.schedule_status === 'failed' || idea.instagram_schedule_status === 'failed') return 'Needs attention';
+  if (['uncertain', 'uploading', 'preparing'].includes(idea.youtube_publication_status) || ['uncertain', 'uploading', 'preparing'].includes(idea.instagram_publication_status)) return 'Publishing · check status';
+  if (idea.render_status === 'processing') return 'Rendering';
+  if (storyStage(idea) === 'published') return 'Published';
+  if (idea.video_ready === 1) return idea.queue_status === 'approved' ? 'Video approved' : idea.queue_status === 'rejected' ? 'Video rejected' : 'Video needs review';
+  if (idea.script) return `Script ${statuses[idea.script_status]?.toLowerCase() || 'needs review'}`;
+  return statuses[idea.status] || 'Needs review';
+}
+
+function factoryRoute() {
+  const params = new URLSearchParams((window.location.hash.split('?')[1] || ''));
+  return params.get('tab') === 'factory' ? params.get('project') : null;
+}
+
+function factoryView() {
+  const params = new URLSearchParams((window.location.hash.split('?')[1] || ''));
+  return ['settings', 'voices'].includes(params.get('view')) ? params.get('view') : 'drafts';
+}
+
+function projectUrl(projectId, view = 'drafts') {
+  const params = new URLSearchParams({ tab: 'factory' });
+  if (projectId) params.set('project', projectId);
+  if (projectId && view !== 'drafts') params.set('view', view);
+  return `#app?${params.toString()}`;
+}
 
 function VoiceSettings({ channel, busy, save }) {
   const [provider, setProvider] = useState(channel.voice_settings.provider);
@@ -126,9 +167,29 @@ export default function ContentFactory() {
   const [ideas, setIdeas] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [selectedId, setSelectedId] = useState(null);
-  const [view, setView] = useState('drafts');
+  const [selectedId, setSelectedId] = useState(factoryRoute);
+  const [view, setView] = useState(factoryView);
   const [showCreate, setShowCreate] = useState(false);
+  const [search, setSearch] = useState('');
+  const [stageFilter, setStageFilter] = useState('all');
+
+  useEffect(() => {
+    const sync = () => { setSelectedId(factoryRoute()); setView(factoryView()); setStageFilter('all'); };
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+
+  function openProject(id) {
+    setSelectedId(id);
+    setView('drafts');
+    setStageFilter('all');
+    window.location.hash = projectUrl(id);
+  }
+
+  function openView(nextView) {
+    setView(nextView);
+    window.location.hash = projectUrl(selectedId, nextView);
+  }
 
   async function refresh() {
     const data = await apiJson('/api/factory/channels');
@@ -169,7 +230,7 @@ export default function ContentFactory() {
     try {
       const created = await apiJson('/api/factory/channels', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, content_type: type }) });
-      setName(''); setSelectedId(created.id); setShowCreate(false); await refresh();
+      setName(''); setShowCreate(false); openProject(created.id); await refresh();
     } catch (e) { setError(e.detail || 'Could not create channel.'); }
     finally { setBusy(false); }
   }
@@ -232,45 +293,70 @@ export default function ContentFactory() {
     finally { setBusy(false); }
   }
 
-  const selected = channels?.find(channel => channel.id === selectedId) || channels?.[0];
-  const readyCount = selected?.ideas.filter(idea => idea.video_ready === 1).length || 0;
-  const connectedCount = selected ? Number(selected.connections.youtube.connected) + Number(selected.connections.instagram.connected) : 0;
+  const selected = channels?.find(channel => channel.id === selectedId);
+  const filteredChannels = channels?.filter(channel => channel.name.toLowerCase().includes(search.trim().toLowerCase())) || [];
+  const connectedCount = channel => Number(channel.connections.youtube.connected) + Number(channel.connections.instagram.connected);
+  const readyCount = channel => channel.ideas.filter(idea => idea.video_ready === 1).length;
+  const stageCount = (channel, stage) => channel.ideas.filter(idea => storyStage(idea) === stage).length;
+  const visibleIdeas = selected?.ideas.filter(idea => stageFilter === 'all' || storyStage(idea) === stageFilter) || [];
 
-  return <section className="max-w-6xl mx-auto px-4 py-8 sm:px-8 sm:py-10 space-y-8">
-    <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between border-b border-rule pb-7">
-      <div><p className="text-xs font-semibold tracking-[0.18em] uppercase text-muted">Your workspace / Create</p>
-        <h1 className="font-display text-4xl sm:text-5xl text-ink mt-3">Content factory</h1>
-        <p className="text-muted mt-2">Your projects, stories and publishing in one place.</p></div>
-      <button type="button" className="btn-primary px-4 py-2 inline-flex items-center justify-center gap-2" onClick={() => setShowCreate(!showCreate)}><Plus size={17} /> New project</button>
-    </header>
-    {showCreate && <form onSubmit={submitChannel} className="card p-5 sm:p-6 space-y-4">
-      <div><h2 className="font-display text-xl text-ink">Start a project</h2><p className="text-sm text-muted mt-1">Give your channel a home for ideas, voices and publishing.</p></div>
-      <div className="grid sm:grid-cols-2 gap-4"><label className="text-sm text-ink space-y-2"><span className="block">Project name</span><input className="input-field w-full" value={name} onChange={e => setName(e.target.value)} maxLength={100} placeholder="e.g. Workplace stories" required /></label>
-      <label className="text-sm text-ink space-y-2"><span className="block">Content type</span><select className="input-field w-full" value={type} onChange={e => setType(e.target.value)}>{Object.entries(types).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
-      <div className="flex gap-2"><button className="btn-primary px-4 py-2" disabled={busy}>Create project</button><button type="button" className="btn-quiet px-4 py-2" onClick={() => setShowCreate(false)}>Cancel</button></div>
-    </form>}
-    {error && <p role="alert" className="text-danger">{error}</p>}
+  return <section className="max-w-[1360px] mx-auto px-4 py-7 sm:px-8 lg:px-10 sm:py-10 space-y-7">
+    {error && <div role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">{error}</div>}
     {channels === null && !error && <p className="text-muted">Loading projects…</p>}
-    {channels?.length === 0 && <div className="card p-8 text-center"><Clapperboard className="mx-auto text-muted" size={28}/><h2 className="font-display text-2xl text-ink mt-4">Start with a project</h2><p className="text-muted mt-2">Bring your ideas, voices and channels together.</p><button type="button" className="btn-primary px-4 py-2 mt-5" onClick={() => setShowCreate(true)}>Create a project</button></div>}
-    {selected && <div className="grid lg:grid-cols-[220px_minmax(0,1fr)] gap-6 items-start">
-      <aside className="space-y-3"><div className="flex justify-between items-center"><h2 className="text-xs uppercase tracking-[0.16em] text-muted font-semibold">Projects</h2><span className="text-xs text-muted">{channels.length}</span></div>
-        <div className="flex lg:flex-col gap-2 overflow-x-auto pb-2">{channels.map(channel => <button type="button" key={channel.id} onClick={() => { setSelectedId(channel.id); setView('drafts'); }} aria-pressed={selected.id === channel.id} className={`text-left min-w-[180px] lg:min-w-0 rounded-lg border px-4 py-3 transition-colors ${selected.id === channel.id ? 'border-brass bg-paper2 text-ink' : 'border-rule text-muted hover:text-ink'}`}><span className="block font-semibold truncate">{channel.name}</span><span className="block text-xs mt-1">{types[channel.content_type]}</span></button>)}</div>
-      </aside>
-      <main className="min-w-0 space-y-5">
-        <div className="card p-6 sm:p-7"><div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs uppercase tracking-[0.16em] font-semibold text-muted">{types[selected.content_type]}</p><h2 className="font-display text-3xl text-ink mt-2">{selected.name}</h2><p className="text-sm text-muted mt-2">{selected.settings.publishing_mode === 'automatic' ? 'Automatic production' : 'Manual review'} · {selected.settings.daily_target} {selected.settings.daily_target === 1 ? 'video' : 'videos'} / day</p></div><span className="rounded-full border border-rule px-3 py-1 text-xs text-muted">{selected.auto_production.status === 'failed' ? 'Needs attention' : selected.auto_production.status === 'idle' ? 'Project ready' : selected.auto_production.status}</span></div>
-          <div className="grid grid-cols-3 gap-3 mt-7 pt-5 border-t border-rule"><div><p className="text-2xl font-display text-ink">{selected.ideas.length}</p><p className="text-xs text-muted mt-1">Ideas</p></div><div><p className="text-2xl font-display text-ink">{readyCount}</p><p className="text-xs text-muted mt-1">Videos ready</p></div><div><p className="text-2xl font-display text-ink">{connectedCount}<span className="text-muted text-base"> / 2</span></p><p className="text-xs text-muted mt-1">Accounts connected</p></div></div>
+    {channels && !selectedId && <>
+      <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+        <div><p className="text-xs font-mono uppercase tracking-[0.18em] text-brass">Your workspace / Content factory</p>
+          <h1 className="font-display text-4xl sm:text-5xl text-ink mt-3">Your projects</h1>
+          <p className="text-muted mt-3 max-w-xl">A home for every channel, from the first idea to the final video.</p></div>
+        <button type="button" className="btn-primary px-5 py-3 shrink-0" onClick={() => setShowCreate(true)}><Plus size={17} /> New project</button>
+      </header>
+      {showCreate && <form onSubmit={submitChannel} className="card p-5 sm:p-6 space-y-4">
+        <div><h2 className="font-display text-xl text-ink">Create a project</h2><p className="text-sm text-muted mt-1">Organize stories, voices and publishing for one channel.</p></div>
+        <div className="grid sm:grid-cols-2 gap-4"><label className="text-sm text-ink space-y-2"><span className="block">Project name</span><input className="input-field w-full" value={name} onChange={e => setName(e.target.value)} maxLength={100} placeholder="e.g. Workplace stories" required /></label>
+          <label className="text-sm text-ink space-y-2"><span className="block">Content type</span><select className="input-field w-full" value={type} onChange={e => setType(e.target.value)}>{Object.entries(types).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
+        <div className="flex gap-2"><button className="btn-primary px-4 py-2" disabled={busy}>Create project</button><button type="button" className="btn-quiet px-4 py-2" onClick={() => setShowCreate(false)}>Cancel</button></div>
+      </form>}
+      {channels.length > 0 && <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-rule pb-4">
+        <div><h2 className="text-ink font-semibold">Projects <span className="ml-2 text-muted font-normal">{channels.length}</span></h2><p className="text-sm text-muted mt-1">Choose a project to manage its production.</p></div>
+        <label className="relative w-full sm:w-64"><Search aria-hidden="true" size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"/><span className="sr-only">Search projects</span><input className="input-field w-full !pl-10" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search projects" /></label>
+      </div>}
+      {channels.length === 0 && <div className="card p-10 sm:p-14 text-center"><div className="mx-auto w-14 h-14 rounded-2xl bg-brass/10 grid place-items-center text-brass"><FolderOpen size={25}/></div><h2 className="font-display text-2xl text-ink mt-5">Your first project starts here</h2><p className="text-muted mt-2 max-w-md mx-auto">Keep your ideas, videos and publishing settings together in one place.</p><button type="button" className="btn-primary px-4 py-2 mt-6" onClick={() => setShowCreate(true)}>Create a project</button></div>}
+      {channels.length > 0 && filteredChannels.length === 0 && <p className="text-muted py-8">No projects match “{search}”.</p>}
+      <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{filteredChannels.map(channel => <button type="button" key={channel.id} onClick={() => openProject(channel.id)} className="group card text-left p-5 sm:p-6 min-w-0 transition duration-200 hover:-translate-y-0.5 hover:border-brass/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brass">
+        <span className="flex items-start justify-between gap-4"><span className={`w-11 h-11 rounded-xl grid place-items-center ${channel.content_type === 'gaming_clips' ? 'bg-coral/10 text-coral' : 'bg-brass/10 text-brass'}`}><Clapperboard size={20}/></span><span className={`rounded-full px-2.5 py-1 text-xs ${channel.auto_production.status === 'failed' ? 'bg-danger/10 text-danger' : 'bg-paper3 text-muted'}`}>{channel.auto_production.status === 'failed' ? 'Needs attention' : ['generating', 'rendering'].includes(channel.auto_production.status) ? 'In progress' : 'Idle'}</span></span>
+        <span className="block mt-6 text-lg font-semibold text-ink truncate">{channel.name}</span><span className="block text-sm text-muted mt-1">{types[channel.content_type]}</span>
+        <span className="grid grid-cols-3 gap-2 border-t border-rule mt-6 pt-4"><span><span className="block text-ink font-semibold">{channel.ideas.length}</span><span className="block text-xs text-muted mt-1">Stories</span></span><span><span className="block text-ink font-semibold">{readyCount(channel)}</span><span className="block text-xs text-muted mt-1">Videos</span></span><span><span className="block text-ink font-semibold">{connectedCount(channel)}/2</span><span className="block text-xs text-muted mt-1">Accounts</span></span></span>
+        <span className="flex items-center justify-between gap-3 mt-5 text-xs text-muted"><span>{channel.settings.publishing_mode === 'automatic' ? 'Automatic publishing' : 'Manual review'}</span><span className="flex items-center gap-1 text-brass">Open project <ArrowRight size={15} className="transition-transform group-hover:translate-x-1"/></span></span>
+      </button>)}</div>
+    </>}
+    {channels && selectedId && !selected && <div className="card p-8"><h1 className="text-xl font-semibold text-ink">Project not found</h1><p className="text-muted mt-2">It may have been removed or the link may be incorrect.</p><button type="button" className="btn-ghost mt-5" onClick={() => openProject(null)}>Back to projects</button></div>}
+    {selected && <>
+      <header className="space-y-5">
+        <button type="button" onClick={() => openProject(null)} className="inline-flex items-center gap-2 text-sm text-muted hover:text-ink"><ArrowLeft size={16}/> All projects</button>
+        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-5"><div className="min-w-0"><p className="text-xs font-mono uppercase tracking-[0.16em] text-brass">{types[selected.content_type]}</p><h1 className="font-display text-4xl sm:text-5xl text-ink mt-2 break-words">{selected.name}</h1><p className="text-muted mt-3">{selected.settings.publishing_mode === 'automatic' ? 'Automatic publishing' : 'Manual review'} <span aria-hidden="true">·</span> {selected.settings.daily_target} {selected.settings.daily_target === 1 ? 'video' : 'videos'} per day</p></div>
+          <div className="flex flex-wrap items-center gap-2 text-xs"><span className={`rounded-full px-3 py-2 ${selected.auto_production.status === 'failed' ? 'bg-danger/10 text-danger' : 'bg-ok/10 text-ok'}`}>{selected.auto_production.status === 'failed' ? 'Needs attention' : ['generating', 'rendering'].includes(selected.auto_production.status) ? 'Production in progress' : 'Project idle'}</span><span className="rounded-full bg-paper2 border border-rule px-3 py-2 text-muted">{connectedCount(selected)} of 2 accounts connected</span></div>
         </div>
-        <nav aria-label="Project sections" className="flex gap-1 border-b border-rule overflow-x-auto">{[['drafts', <Film size={16}/>, 'Stories'], ['settings', <Settings2 size={16}/>, 'Settings'], ['voices', <Clapperboard size={16}/>, 'Voices']].map(([id, icon, label]) => <button type="button" key={id} onClick={() => setView(id)} aria-current={view === id ? 'page' : undefined} className={`inline-flex items-center gap-2 px-4 py-3 text-sm whitespace-nowrap border-b-2 ${view === id ? 'border-brass text-ink' : 'border-transparent text-muted hover:text-ink'}`}>{icon}{label}</button>)}</nav>
-        {view === 'settings' && <div className="card p-6"><ProjectSettings key={selected.id} channel={selected} busy={busy} save={saveSettings} disconnectAccount={disconnectAccount} retryProduction={retryProduction} /></div>}
-        {view === 'voices' && <div className="card p-6"><VoiceSettings key={selected.id} channel={selected} busy={busy} save={saveVoice} /></div>}
-        {view === 'drafts' && <div className="space-y-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-display text-2xl text-ink">Stories</h3><p className="text-sm text-muted mt-1">Develop an idea into a video ready to share.</p></div>{selected.content_type === 'workplace_skits' && <button type="button" className="btn-ghost px-4 py-2 inline-flex items-center gap-2" disabled={busy} onClick={() => generateIdeas(selected.id)}><Sparkles size={16}/> Generate 3 ideas</button>}</div>
-          <form onSubmit={e => submitIdea(e, selected.id)} className="card p-5 space-y-3"><label htmlFor={`idea-${selected.id}`} className="block text-sm font-semibold text-ink">Have an idea?</label><textarea id={`idea-${selected.id}`} className="input-field w-full" rows={2} maxLength={2000} required value={ideas[selected.id] || ''} onChange={e => setIdeas(old => ({ ...old, [selected.id]: e.target.value }))} placeholder="Describe a moment, topic or story…"/><button className="btn-ghost px-4 py-2 inline-flex gap-2 items-center" disabled={busy}>Add idea <ArrowRight size={15}/></button></form>
-          {selected.ideas.length === 0 && <div className="card p-8 text-center text-muted"><Sparkles className="mx-auto mb-3" size={22}/><p>No stories yet. Add an idea or generate a few to get started.</p></div>}
-          <div className="space-y-3">{selected.ideas.map((idea, index) => <details key={idea.id} className="card group overflow-hidden"><summary className="cursor-pointer list-none p-5 flex gap-4 items-start"><span className="text-xs text-muted pt-1 font-mono">{String(index + 1).padStart(2, '0')}</span><span className="flex-1 min-w-0"><span className="block text-ink font-medium leading-relaxed">{idea.idea}</span><span className="inline-flex items-center gap-2 text-xs text-muted mt-2">{idea.video_ready === 1 ? 'Video ready' : statuses[idea.status]} {idea.youtube_publication_status === 'published' && <Youtube size={14}/>}</span></span><span className="text-muted text-xl group-open:rotate-45 transition-transform">+</span></summary>
-            <div className="border-t border-rule p-5 space-y-3"><div className="flex flex-wrap gap-2">{idea.status !== 'approved' && <button type="button" className="btn-ghost px-3 py-2" disabled={busy} onClick={() => review(idea.id, 'approved')}>Approve idea</button>}{idea.status !== 'rejected' && <button type="button" className="btn-quiet px-3 py-2" disabled={busy} onClick={() => review(idea.id, 'rejected')}>Reject</button>}{idea.status !== 'needs_review' && <button type="button" className="btn-quiet px-3 py-2" disabled={busy} onClick={() => review(idea.id, 'needs_review')}>Move to review</button>}</div>
-            {selected.content_type === 'workplace_skits' && <ScriptEditor key={`${idea.id}-${idea.script_revision || 0}`} idea={idea} busy={busy} act={scriptAction} youtubeConnected={selected.connections.youtube.connected} instagramConnected={selected.connections.instagram.connected} />}</div></details>)}</div>
-        </div>}
-      </main>
-    </div>}
+      </header>
+      <nav aria-label="Project sections" className="flex gap-1 border-b border-rule overflow-x-auto">{[['drafts', <LayoutGrid size={16}/>, 'Production'], ['settings', <Settings2 size={16}/>, 'Settings & accounts'], ['voices', <Clapperboard size={16}/>, 'Voices']].map(([id, icon, label]) => <button type="button" key={id} onClick={() => openView(id)} aria-current={view === id ? 'page' : undefined} className={`inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-3.5 text-[13px] sm:text-sm whitespace-nowrap border-b-2 transition-colors ${view === id ? 'border-brass text-ink' : 'border-transparent text-muted hover:text-ink'}`}>{icon}{label}</button>)}</nav>
+      {view === 'settings' && <div className="max-w-3xl card p-6 sm:p-8"><ProjectSettings key={selected.id} channel={selected} busy={busy} save={saveSettings} disconnectAccount={disconnectAccount} retryProduction={retryProduction} /></div>}
+      {view === 'voices' && <div className="max-w-3xl card p-6 sm:p-8"><VoiceSettings key={selected.id} channel={selected} busy={busy} save={saveVoice} /></div>}
+      {view === 'drafts' && <div className="space-y-7">
+        {selected.auto_production.status === 'failed' && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger"><span>{selected.auto_production.error || 'Automatic production stopped.'}</span><button type="button" className="btn-ghost px-3 py-2" disabled={busy} onClick={() => retryProduction(selected.id)}>Retry production</button></div>}
+        <div><div className="flex flex-wrap items-end justify-between gap-3 mb-4"><div><p className="text-xs font-mono uppercase tracking-[0.16em] text-muted">Production pipeline</p><h2 className="font-display text-2xl text-ink mt-2">From idea to published</h2></div><p className="text-sm text-muted">Select a stage to filter stories</p></div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{stages.map((stage, index) => <button type="button" key={stage.id} aria-pressed={stageFilter === stage.id} onClick={() => setStageFilter(stageFilter === stage.id ? 'all' : stage.id)} className={`text-left rounded-xl border p-4 transition-colors ${stageFilter === stage.id ? 'border-brass bg-brass/10' : 'border-rule bg-paper2 hover:border-rule2'}`}><span className="flex justify-between items-center gap-2"><span className="text-xs font-mono text-muted">0{index + 1}</span>{stage.id === 'published' ? <CheckCircle2 size={16} className="text-muted"/> : <ArrowRight size={15} className="text-muted"/>}</span><span className="block text-2xl font-display text-ink mt-3">{stageCount(selected, stage.id)}</span><span className="block text-sm text-muted mt-1">{stage.label}</span></button>)}</div>
+        </div>
+        <div className="grid xl:grid-cols-[minmax(0,1fr)_300px] gap-6 items-start">
+          <div className="space-y-4 min-w-0"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-2xl text-ink">{stageFilter === 'all' ? 'All stories' : stages.find(stage => stage.id === stageFilter)?.label}</h2><p className="text-sm text-muted mt-1">{visibleIdeas.length} {visibleIdeas.length === 1 ? 'story' : 'stories'}{stageFilter !== 'all' && <> · <button type="button" onClick={() => setStageFilter('all')} className="text-brass hover:underline">Show all</button></>}</p></div>{selected.content_type === 'workplace_skits' && <button type="button" className="btn-ghost px-4 py-2" disabled={busy} onClick={() => generateIdeas(selected.id)}><Sparkles size={16}/> Generate 3 ideas</button>}</div>
+            {visibleIdeas.length === 0 && <div className="card p-9 text-center"><ListVideo className="mx-auto text-muted" size={24}/><p className="text-ink font-medium mt-3">{selected.ideas.length ? 'No stories in this stage' : 'No stories yet'}</p><p className="text-sm text-muted mt-1">{selected.ideas.length ? 'Choose another stage to see more.' : 'Add an idea or generate a few to get started.'}</p></div>}
+            <div className="space-y-3">{visibleIdeas.map((idea, index) => <details key={idea.id} className="card group overflow-hidden"><summary className="cursor-pointer list-none p-5 flex gap-4 items-start"><span className="relative w-12 h-16 shrink-0 rounded-lg bg-paper3 text-brass grid place-items-center overflow-hidden"><Film size={18}/>{idea.video_ready === 1 && <video aria-hidden="true" muted preload="metadata" className="absolute inset-0 w-full h-full object-cover" src={`/api/factory/ideas/${idea.id}/video?inline=true`} onError={e => { e.currentTarget.style.display = 'none'; }}/>}</span><span className="flex-1 min-w-0"><span className="block text-ink font-medium leading-relaxed break-words">{idea.idea}</span><span className="inline-flex flex-wrap items-center gap-2 text-xs text-muted mt-2"><span>{storyLabel(idea)}</span><span aria-hidden="true">·</span><span>{stages.find(stage => stage.id === storyStage(idea))?.label}</span>{idea.youtube_publication_status === 'published' && <Youtube size={14}/>}</span></span><span aria-hidden="true" className="text-muted text-xl group-open:rotate-45 transition-transform">+</span><span className="sr-only">Open story {index + 1}</span></summary>
+              <div className="border-t border-rule p-5 space-y-3"><div className="flex flex-wrap gap-2">{idea.status !== 'approved' && <button type="button" className="btn-ghost px-3 py-2" disabled={busy} onClick={() => review(idea.id, 'approved')}>Approve idea</button>}{idea.status !== 'rejected' && <button type="button" className="btn-quiet px-3 py-2" disabled={busy} onClick={() => review(idea.id, 'rejected')}>Reject</button>}{idea.status !== 'needs_review' && <button type="button" className="btn-quiet px-3 py-2" disabled={busy} onClick={() => review(idea.id, 'needs_review')}>Move to review</button>}</div>
+                {selected.content_type === 'workplace_skits' && <ScriptEditor key={`${idea.id}-${idea.script_revision || 0}`} idea={idea} busy={busy} act={scriptAction} youtubeConnected={selected.connections.youtube.connected} instagramConnected={selected.connections.instagram.connected} />}</div></details>)}</div>
+          </div>
+          <aside className="space-y-4"><form onSubmit={e => submitIdea(e, selected.id)} className="card p-5 space-y-3"><div className="flex items-center gap-2 text-brass"><Plus size={17}/><h2 className="text-sm font-semibold text-ink">Add a story idea</h2></div><label htmlFor={`idea-${selected.id}`} className="sr-only">Describe your idea</label><textarea id={`idea-${selected.id}`} className="input-field w-full" rows={4} maxLength={2000} required value={ideas[selected.id] || ''} onChange={e => setIdeas(old => ({ ...old, [selected.id]: e.target.value }))} placeholder="Describe a moment, topic or story…"/><button className="btn-ghost w-full px-4 py-2" disabled={busy}>Add idea <ArrowRight size={15}/></button></form>
+            <div className="rounded-xl border border-rule bg-paper2 p-5"><p className="text-xs font-mono uppercase tracking-[0.14em] text-muted">Project at a glance</p><dl className="mt-4 space-y-3 text-sm"><div className="flex justify-between gap-3"><dt className="text-muted">Publishing</dt><dd className="text-ink text-right">{selected.settings.publishing_mode === 'automatic' ? 'Automatic' : 'Manual'}</dd></div><div className="flex justify-between gap-3"><dt className="text-muted">Daily target</dt><dd className="text-ink">{selected.settings.daily_target} / day</dd></div><div className="flex justify-between gap-3"><dt className="text-muted">Accounts</dt><dd className="text-ink">{connectedCount(selected)} connected</dd></div></dl><button type="button" className="text-brass text-sm mt-5 hover:underline" onClick={() => openView('settings')}>Manage project settings →</button></div>
+          </aside>
+        </div>
+      </div>}
+    </>}
   </section>;
 }

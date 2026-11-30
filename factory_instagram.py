@@ -110,7 +110,7 @@ def install(app, library):
                 raise HTTPException(404, 'Project no longer exists.')
         write_connection(library.root, entry[2], {'access_token': token['access_token'], 'user_id': str(user['user_id']),
                          'username': user.get('username', ''), 'issued_at': time.time(), 'expires_at': time.time() + int(token['expires_in'])})
-        return RedirectResponse('/#app?instagram=connected', status_code=303)
+        return RedirectResponse(f'/#app?tab=factory&project={entry[2]}&view=settings', status_code=303)
 
     @app.delete('/api/factory/channels/{channel_id}/instagram/connection')
     def disconnect(channel_id: UUID):

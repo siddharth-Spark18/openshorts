@@ -35,7 +35,9 @@ def test_instagram_connection_is_scoped_and_tokens_are_private(tmp_path, monkeyp
     project = client.post('/api/factory/channels', json={'name': 'Office', 'content_type': 'workplace_skits'}).json()['id']
     auth = client.get(f'/api/factory/channels/{project}/instagram/connect')
     state = parse_qs(urlparse(auth.headers['location']).query)['state'][0]
-    assert client.get('/api/factory/instagram/callback', params={'state': state, 'code': 'abc'}).status_code == 303
+    callback = client.get('/api/factory/instagram/callback', params={'state': state, 'code': 'abc'})
+    assert callback.status_code == 303
+    assert callback.headers['location'] == f'/#app?tab=factory&project={project}&view=settings'
     assert client.get('/api/factory/instagram/callback', params={'state': state, 'code': 'abc'}).status_code == 400
     result = client.get('/api/factory/channels').json()
     assert result['channels'][0]['connections']['instagram']['username'] == 'office'
