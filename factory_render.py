@@ -144,25 +144,25 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
     else:
         image = image.resize((864, 1536), Image.Resampling.LANCZOS).crop((72, 0, 792, 1280))
     d = ImageDraw.Draw(image)
-    # Branded top line and headline remain well inside vertical-video safe margins.
-    _rounded(d, (42, 48, 678, 137), 14, '#233343')
-    d.text((62, 62), 'OFFICE  /  SHORT STORIES', font=_font(18), fill='#e6bb77')
+    # Reserve the top, bottom and right edge for platform interface overlays.
+    _rounded(d, (72, 150, 594, 239), 14, '#233343')
+    d.text((92, 164), 'OFFICE  /  SHORT STORIES', font=_font(18), fill='#e6bb77')
     title_font = _font(29)
     short_title = title.strip()
-    while short_title and d.textlength(short_title, font=title_font) > 570:
+    while short_title and d.textlength(short_title, font=title_font) > 475:
         short_title = short_title[:-1]
     if short_title != title.strip():
         short_title = short_title.rstrip()[:-1] + '…'
-    d.text((62, 88), short_title, font=title_font, fill='#ffffff')
+    d.text((92, 190), short_title, font=title_font, fill='#ffffff')
     # A compact translucent backing keeps captions readable over the scene.
     font = _font(46)
-    while d.textlength(text, font=font) > 500 and font.size > 14:
+    while d.textlength(text, font=font) > 440 and font.size > 14:
         font = _font(font.size - 2)
     width = int(d.textlength(text, font=font))
     overlay = Image.new('RGBA', image.size, (0, 0, 0, 0))
     box = ImageDraw.Draw(overlay)
-    _rounded(box, (360 - width // 2 - 20, 938, 360 + width // 2 + 20, 1007), 15, (12, 19, 28, 205))
-    box.text((360 - width // 2, 946), text, font=font, fill='#ffffff')
+    _rounded(box, (333 - width // 2 - 20, 880, 333 + width // 2 + 20, 949), 15, (12, 19, 28, 205))
+    box.text((333 - width // 2, 888), text, font=font, fill='#ffffff')
     image = Image.alpha_composite(image.convert('RGBA'), overlay).convert('RGB')
     image.save(path)
 
