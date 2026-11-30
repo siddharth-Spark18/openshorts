@@ -126,7 +126,8 @@ def install(app, library):
             async with httpx.AsyncClient(timeout=20) as http:
                 if entry[3]:
                     response = await http.get('https://graph.facebook.com/v27.0/oauth/access_token',
-                        params={'client_id': client, 'client_secret': secret, 'code': code})
+                        params={'client_id': client, 'client_secret': secret, 'code': code,
+                                'redirect_uri': redirect_uri()})
                     response.raise_for_status()
                     token = response.json()
                     headers = {'Authorization': 'Bearer ' + token['access_token']}

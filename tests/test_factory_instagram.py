@@ -27,6 +27,7 @@ def test_unified_login_uses_assigned_instagram_account(tmp_path, monkeypatch):
         def handle(request):
             assert request.url.host == 'graph.facebook.com'
             if request.url.path.endswith('/oauth/access_token'):
+                assert request.url.params['redirect_uri'] == factory_instagram.redirect_uri()
                 return httpx.Response(200, json={'access_token': 'private-token'})
             assert request.headers['authorization'] == 'Bearer private-token'
             if request.url.path.endswith('/assigned_instagram_accounts'):
