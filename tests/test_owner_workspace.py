@@ -392,3 +392,32 @@ def test_skit_render_runs_in_background_and_rejects_parallel_work(tmp_path, monk
             time.sleep(.01)
         assert item['render_status'] == 'failed'
         assert client.get(url + '/video').status_code == 404
+
+
+def test_project_creation_saves_direction_for_idea_and_script_generation(tmp_path, monkeypatch):
+    import jobs_db
+    import factory_story
+    monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
+    monkeypatch.setenv('GEMINI_API_KEY', 'example')
+    captured = []
+    monkeypatch.setattr(factory_story, 'generate_ideas', lambda style, count, key: captured.append(style) or ['A meeting'])
+    monkeypatch.setattr(factory_story, 'generate_script', lambda idea, key: 'Boss: ' + idea)
+    jobs_db.init_db()
+    app = FastAPI()
+    install(app, 'password', ClipLibrary(tmp_path / 'library'))
+    client = TestClient(app, follow_redirects=False)
+    client.post('/owner/login', data={'password': 'password'})
+    invalid = client.post('/api/factory/channels', json={'name': 'Too long', 'content_type': 'workplace_skits', 'style': 'x' * 2001})
+    assert invalid.status_code == 400
+    assert client.get('/api/factory/channels').json()['channels'] == []
+    response = client.post('/api/factory/channels', json={'name': 'Office', 'content_type': 'workplace_skits', 'style': '  Dry office humor  '})
+    assert response.status_code == 201
+    channel_id = response.json()['id']
+    settings = client.get('/api/factory/channels').json()['channels'][0]['settings']
+    assert settings == {'style': 'Dry office humor', 'daily_target': 1, 'publishing_mode': 'manual'}
+    generated = client.post(f'/api/factory/channels/{channel_id}/ideas/generate', json={'count': 1})
+    assert generated.status_code == 201
+    assert captured == ['Dry office humor']
+    idea = generated.json()['ideas'][0]
+    client.patch(f"/api/factory/ideas/{idea['id']}", json={'status': 'approved'})
+    assert 'Dry office humor' in client.post(f"/api/factory/ideas/{idea['id']}/script").json()['script']

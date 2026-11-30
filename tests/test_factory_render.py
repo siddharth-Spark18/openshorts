@@ -82,3 +82,32 @@ def test_character_poses_and_speaker_focus_are_visually_distinct(tmp_path):
     assert ImageChops.difference(a, b).getbbox() is not None
     assert ImageChops.difference(a, c).getbbox() is not None
     assert a.size == (720, 1280)
+
+
+def test_lip_sync_uses_timed_shapes_and_falls_back(tmp_path, monkeypatch):
+    import json
+    audio = tmp_path / 'voice.wav'
+    with wave.open(str(audio), 'wb') as output:
+        output.setnchannels(1); output.setsampwidth(2); output.setframerate(8000)
+        output.writeframes(b'\x00\x00' * 2000)
+    monkeypatch.setattr(factory_render.shutil, 'which', lambda name: '/fake/rhubarb')
+    def fake_run(command, **kwargs):
+        assert Path(command[command.index('--dialogFile') + 1]).read_text() == 'Hello'
+        return subprocess.CompletedProcess(command, 0, json.dumps({'mouthCues': [
+            {'start': 0, 'end': .125, 'value': 'B'}, {'start': .125, 'end': .25, 'value': 'F'}]}), '')
+    monkeypatch.setattr(factory_render.subprocess, 'run', fake_run)
+    assert factory_render._lip_sync_poses(audio, 'Hello') == [1, 3]
+    monkeypatch.setattr(factory_render.shutil, 'which', lambda name: None)
+    assert factory_render._lip_sync_poses(audio, 'Hello') == [0, 0]
+
+
+def test_emotion_directions_are_not_spoken_and_closeups_differ(tmp_path):
+    from PIL import Image, ImageChops
+    script = 'Title: Office\nBoss: [frustrated] Another meeting?\nEmployee: [surprised] Again?'
+    assert factory_render.dialogue_lines(script) == [('Boss', 'Another meeting?'), ('Employee', 'Again?')]
+    assert factory_render._line_emotions(script) == ['frustrated', 'surprised']
+    cast = [('Boss', 0), ('Employee', 1)]
+    wide, close = tmp_path / 'wide.png', tmp_path / 'close.png'
+    factory_render._draw_frame(wide, 'Office', 'Employee', 'Again?', 1, cast=cast)
+    factory_render._draw_frame(close, 'Office', 'Employee', 'Again?', 1, cast=cast, shot='close', emotion='surprised')
+    assert ImageChops.difference(Image.open(wide), Image.open(close)).getbbox()

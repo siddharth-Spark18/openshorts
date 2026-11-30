@@ -102,6 +102,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
+# Rhubarb supplies timed mouth shapes for English dialogue on x86-64. Other
+# architectures keep the lightweight audio-activity fallback in factory_render.
+ARG TARGETARCH
+RUN if [ "$TARGETARCH" = "amd64" ]; then \
+      curl -fsSL --retry 3 -o /tmp/rhubarb.zip https://github.com/DanielSWolf/rhubarb-lip-sync/releases/download/v1.14.0/Rhubarb-Lip-Sync-1.14.0-Linux.zip \
+      && echo 'a9a9074862cff47b2d59b8bf399a678a3b0b74f9452ad6ad94cb292913dd8667  /tmp/rhubarb.zip' | sha256sum -c - \
+      && python -c "import zipfile; z=zipfile.ZipFile('/tmp/rhubarb.zip'); p='Rhubarb-Lip-Sync-1.14.0-Linux/'; z.extractall('/opt', [n for n in z.namelist() if n.startswith(p+'res/') or n in (p+'rhubarb', p+'LICENSE.md')])" \
+      && chmod 755 /opt/Rhubarb-Lip-Sync-1.14.0-Linux/rhubarb \
+      && ln -s /opt/Rhubarb-Lip-Sync-1.14.0-Linux/rhubarb /usr/local/bin/rhubarb \
+      && rm /tmp/rhubarb.zip; \
+    fi
+
 # Node.js 22 from NodeSource: Debian's nodejs package is Node 20, which no
 # longer gets security fixes. The bgutil token provider below runs on it.
 RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \

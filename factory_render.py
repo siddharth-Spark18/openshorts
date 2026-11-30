@@ -1,6 +1,8 @@
 """Low-resource, offline illustrated skit renderer for the owner workspace."""
 import re
 import array
+import hashlib
+import shutil
 import json
 import subprocess
 import sys
@@ -76,7 +78,7 @@ def _draw_office(draw):
     draw.arc((554, 677, 576, 697), 270, 90, fill='#f1e7d8', width=5)
 
 
-def _character(draw, center, identity, active, mouth_open, gesture, blink):
+def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mouth_shape=None, emotion="neutral"):
     """Draw a repeatable character; expression and gestures change per pose."""
     skins = ('#dca27d', '#ad795f', '#c18d71', '#8c5d4d')
     shirts = ('#4c6b87', '#b66756', '#717c5c', '#80647c')
@@ -103,17 +105,19 @@ def _character(draw, center, identity, active, mouth_open, gesture, blink):
         draw.pieslice((x-83, 319, x+83, 476), 180, 355, fill=hair)
         draw.polygon([(x-75, 376), (x-72, 454), (x-60, 440), (x-53, 378), (x+58, 375),
                       (x+61, 438), (x+77, 455), (x+76, 377)], fill=hair)
-    draw.line((x-42, 419, x-20, 415), fill=hair, width=4)
-    draw.line((x+20, 415, x+42, 419), fill=hair, width=4)
+    brow = 7 if emotion in {'angry', 'frustrated'} else -6 if emotion in {'surprised', 'confused'} else 0
+    draw.line((x-42, 419-brow, x-20, 415+brow), fill=hair, width=4)
+    draw.line((x+20, 415+brow, x+42, 419-brow), fill=hair, width=4)
     for eye in (-30, 30):
         if blink:
             draw.line((x+eye-7, 439, x+eye+7, 439), fill='#292d34', width=4)
         else:
             draw.ellipse((x+eye-5, 433, x+eye+5, 447), fill='#292d34')
     draw.arc((x-8, 441, x+8, 466), 10, 150, fill='#a56857', width=2)
-    if active and mouth_open:
-        draw.ellipse((x-13, 473, x+13, 488), fill='#522e32')
-        draw.arc((x-8, 478, x+8, 486), 0, 180, fill='#d88b86', width=3)
+    shape = mouth_shape if mouth_shape is not None else (2 if mouth_open else 0)
+    if active and shape:
+        half_width, height = {1: (12, 5), 2: (13, 15), 3: (7, 16)}.get(shape, (13, 15))
+        draw.ellipse((x-half_width, 473, x+half_width, 473+height), fill='#522e32')
     else:
         draw.arc((x-17, 463, x+17, 485), 10, 170, fill='#663f3a', width=3)
     # Collar and small badge anchor the character to their role.
@@ -122,7 +126,7 @@ def _character(draw, center, identity, active, mouth_open, gesture, blink):
     _rounded(draw, (x+30, 581, x+57, 598), 3, '#e9dbb8')
 
 
-def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=False, blink=False, cast=None):
+def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=False, blink=False, cast=None, mouth_shape=None, shot="wide", emotion="neutral"):
     image = Image.new('RGB', (720, 1280))
     d = ImageDraw.Draw(image)
     _draw_office(d)
@@ -135,8 +139,11 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
         active = ident == index
         if active:
             d.ellipse((center-124, 292, center+124, 645), fill='#e7ded0')
-        _character(d, center, ident, active, mouth_open if active else False,
-                   gesture if active else False, blink if active else False)
+        # A speaker's appearance is deterministic even if dialogue order changes.
+        profile = int.from_bytes(hashlib.sha256(name.casefold().encode()).digest()[:2], 'big')
+        _character(d, center, profile, active, mouth_open if active else False,
+                   gesture if active else False, blink if active else False,
+                   mouth_shape=mouth_shape if active else 0, emotion=emotion if active else 'neutral')
         label = name.strip()[:18].upper()
         bbox = d.textbbox((0, 0), label, font=_font(17))
         width = min(216, max(70, bbox[2] + 28))
@@ -144,7 +151,16 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
                  '#273b4b' if active else '#72817e')
         d.text((center-width//2+14, 269), label, font=_font(17), fill='#ffffff')
     # Fill the vertical frame with the scene while keeping the cast in view.
-    image = image.resize((864, 1536), Image.Resampling.LANCZOS).crop((72, 0, 792, 1280))
+    if shot in {'close', 'reaction'}:
+        focus = next((i for i, (_, ident) in enumerate(participants)
+                      if (ident != index if shot == 'reaction' and len(participants) > 1 else ident == index)), 0)
+        center = (220, 500)[focus] if len(participants) > 1 else 360
+        scale = 1.55
+        image = image.resize((1116, 1984), Image.Resampling.LANCZOS)
+        left = max(0, min(396, int(center * scale - 360)))
+        image = image.crop((left, 105, left + 720, 1385))
+    else:
+        image = image.resize((864, 1536), Image.Resampling.LANCZOS).crop((72, 0, 792, 1280))
     d = ImageDraw.Draw(image)
     # Branded top line and headline remain well inside vertical-video safe margins.
     _rounded(d, (42, 48, 678, 137), 14, '#233343')
@@ -200,8 +216,51 @@ def _speech_poses(path, frames_per_second=8):
     return poses or [0]
 
 
+
+def _lip_sync_poses(path, text, frames_per_second=8):
+    """Use timed phonemes when available; retain offline amplitude fallback."""
+    binary = shutil.which('rhubarb')
+    if binary:
+        try:
+            with tempfile.TemporaryDirectory(prefix='lip-sync-') as directory:
+                transcript = Path(directory) / 'dialogue.txt'
+                transcript.write_text(text, encoding='utf-8')
+                result = subprocess.run([binary, '--machineReadable', '--threads', '1',
+                                         '--dialogFile', str(transcript), '--exportFormat', 'json', str(path)],
+                                        capture_output=True, text=True, timeout=90, check=True)
+                cues = json.loads(result.stdout)['mouthCues']
+            with wave.open(str(path), 'rb') as voice:
+                count = max(1, (voice.getnframes() * frames_per_second + voice.getframerate() - 1) // voice.getframerate())
+            shapes = {'A': 0, 'X': 0, 'B': 1, 'C': 2, 'D': 2, 'E': 3, 'F': 3, 'G': 1, 'H': 1}
+            poses = []
+            cue_index = 0
+            for frame in range(count):
+                t = (frame + .5) / frames_per_second
+                while cue_index < len(cues) and float(cues[cue_index]['end']) <= t:
+                    cue_index += 1
+                cue = cues[cue_index] if cue_index < len(cues) else None
+                poses.append(shapes.get(cue['value'], 0) if cue and float(cue['start']) <= t else 0)
+            return poses
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            pass
+    return [2 if pose else 0 for pose in _speech_poses(path, frames_per_second)]
+
+
+def _line_emotions(script):
+    emotions = []
+    for raw in script.splitlines():
+        match = re.match(r'^\s*([\w][\w .-]{0,28}):\s*(\S.*)$', raw)
+        if not match or match.group(1).lower() in {'title', 'scene', 'setting', 'narration', 'hook', 'description'}:
+            continue
+        spoken = re.sub(r'\[[^\]]*\]|\([^)]*\)', '', match.group(2)).strip().strip('"')
+        if spoken:
+            direction = re.search(r'[\[(]\s*(angry|frustrated|surprised|confused|happy|excited)\s*[\])]', match.group(2), re.I)
+            emotions.append(direction.group(1).lower() if direction else 'neutral')
+    return emotions
+
 def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='ffmpeg', voice_settings=None):
     lines = dialogue_lines(script)
+    emotions = _line_emotions(script)
     title_match = re.search(r'^\s*Title:\s*(.+)$', script, re.IGNORECASE | re.MULTILINE)
     title = title_match.group(1).strip().strip('"') if title_match else 'Office moments'
     output = Path(output_path)
@@ -242,26 +301,30 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                 subprocess.run([speech_command, '-s', '155', '-p', str(40 + (speaker_id % 4) * 12),
                                 '-w', str(wav)], input=text.encode('utf-8'), check=True, timeout=60, capture_output=True)
             captions = _caption_chunks(text)
-            frames = []
-            for caption_index, caption in enumerate(captions):
-                variants = [temp / f'{idx}-caption-{caption_index}-pose-{pose}.png' for pose in range(8)]
-                for pose, frame in enumerate(variants):
-                    _draw_frame(frame, title, speaker, caption, speaker_id,
-                                mouth_open=bool(pose & 1), gesture=bool(pose & 2),
-                                blink=bool(pose & 4), cast=cast)
-                frames.append(variants)
-            poses = _speech_poses(wav)
+            poses = _lip_sync_poses(wav, text)
             manifest = temp / f'{idx}-poses.txt'
             total_weight = sum(len(caption) for caption in captions)
             frame_names = []
+            rendered = {}
             for n, mouth in enumerate(poses):
                 position = n * total_weight / len(poses)
                 caption_index = 0
                 while caption_index < len(captions) - 1 and position >= len(captions[caption_index]):
                     position -= len(captions[caption_index])
                     caption_index += 1
-                pose = mouth + (2 if (n // 8) % 2 else 0) + (4 if n % 23 == 11 else 0)
-                frame_names.append(frames[caption_index][pose].name)
+                gesture = bool((n // 8) % 2)
+                blink = n % 23 == 11
+                # Establish the scene before alternating speaker-focused shots.
+                shot = ('reaction' if idx > 0 and len(cast) > 1 and n < 2 else
+                        'wide' if idx == 0 or idx % 3 == 0 else 'close')
+                key = (caption_index, mouth, gesture, blink, shot)
+                if key not in rendered:
+                    frame = temp / f'{idx}-frame-{len(rendered)}.png'
+                    _draw_frame(frame, title, speaker, captions[caption_index], speaker_id,
+                                mouth_shape=mouth, gesture=gesture, blink=blink, cast=cast,
+                                shot=shot, emotion=emotions[idx])
+                    rendered[key] = frame.name
+                frame_names.append(rendered[key])
             manifest.write_text(''.join(f"file '{name}'\nduration 0.125\n" for name in frame_names) +
                                 f"file '{frame_names[-1]}'\n", encoding='utf-8')
             subprocess.run([ffmpeg_command, '-v', 'error', '-y', '-f', 'concat', '-safe', '1',

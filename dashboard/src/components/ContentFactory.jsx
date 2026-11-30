@@ -164,6 +164,7 @@ export default function ContentFactory() {
   const [channels, setChannels] = useState(null);
   const [name, setName] = useState('');
   const [type, setType] = useState('workplace_skits');
+  const [creativeDirection, setCreativeDirection] = useState('');
   const [ideas, setIdeas] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -229,8 +230,8 @@ export default function ContentFactory() {
     event.preventDefault(); setBusy(true); setError('');
     try {
       const created = await apiJson('/api/factory/channels', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, content_type: type }) });
-      setName(''); setShowCreate(false); openProject(created.id); await refresh();
+        body: JSON.stringify({ name, content_type: type, style: creativeDirection }) });
+      setName(''); setCreativeDirection(''); setShowCreate(false); openProject(created.id); await refresh();
     } catch (e) { setError(e.detail || 'Could not create channel.'); }
     finally { setBusy(false); }
   }
@@ -314,6 +315,9 @@ export default function ContentFactory() {
         <div><h2 className="font-display text-xl text-ink">Create a project</h2><p className="text-sm text-muted mt-1">Organize stories, voices and publishing for one channel.</p></div>
         <div className="grid sm:grid-cols-2 gap-4"><label className="text-sm text-ink space-y-2"><span className="block">Project name</span><input className="input-field w-full" value={name} onChange={e => setName(e.target.value)} maxLength={100} placeholder="e.g. Workplace stories" required /></label>
           <label className="text-sm text-ink space-y-2"><span className="block">Content type</span><select className="input-field w-full" value={type} onChange={e => setType(e.target.value)}>{Object.entries(types).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
+        <div className="space-y-2"><label htmlFor="project-creative-direction" className="block text-sm text-ink">What kind of videos do you want to create? <span className="text-muted">(optional)</span></label>
+          <textarea id="project-creative-direction" className="input-field w-full" rows={4} maxLength={2000} value={creativeDirection} onChange={e => setCreativeDirection(e.target.value)} placeholder={type === 'workplace_skits' ? 'e.g. Funny office conversations about difficult managers, with dry humor and a surprise ending.' : 'e.g. Fast-paced gaming highlights with funny reactions and memorable missions.'}/>
+          <p className="text-sm text-muted">{type === 'workplace_skits' ? 'Used when generating ideas and scripts. You can change this later in project settings.' : 'Saved with your project for reference. Gaming clip selection does not yet use this description.'}</p></div>
         <div className="flex gap-2"><button className="btn-primary px-4 py-2" disabled={busy}>Create project</button><button type="button" className="btn-quiet px-4 py-2" onClick={() => setShowCreate(false)}>Cancel</button></div>
       </form>}
       {channels.length > 0 && <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-rule pb-4">

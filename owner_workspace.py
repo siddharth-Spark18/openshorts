@@ -186,6 +186,7 @@ def install(app, password, library):
     class FactoryChannel(BaseModel):
         name: str
         content_type: str
+        style: str = ''
 
     class FactoryIdea(BaseModel):
         idea: str
@@ -249,12 +250,15 @@ def install(app, password, library):
     @app.post("/api/factory/channels", status_code=201)
     def create_factory_channel(body: FactoryChannel):
         name = body.name.strip()
-        if not name or len(name) > 100 or body.content_type not in {"gaming_clips", "workplace_skits"}:
-            raise HTTPException(400, "Enter a name and choose a content type.")
+        style = body.style.strip()
+        if not name or len(name) > 100 or body.content_type not in {"gaming_clips", "workplace_skits"} or len(style) > 2000:
+            raise HTTPException(400, "Enter a valid name, content type, and creative direction (up to 2,000 characters).")
         row = {"id": str(uuid4()), "name": name, "content_type": body.content_type,
                "created_at": jobs_db._utcnow()}
         with jobs_db._conn() as con:
             con.execute("INSERT INTO factory_channels VALUES (:id,:name,:content_type,:created_at)", row)
+            con.execute("INSERT INTO factory_project_settings (channel_id,style,daily_target,publishing_mode) VALUES (?,?,?,?)",
+                        (row['id'], style, 1, 'manual'))
         return row
 
     @app.put('/api/factory/channels/{channel_id}/settings')
