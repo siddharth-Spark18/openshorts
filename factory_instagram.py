@@ -2,6 +2,7 @@
 import json
 import asyncio
 import hashlib
+import logging
 import os
 import secrets
 import tempfile
@@ -15,6 +16,8 @@ from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 
 import jobs_db
+
+logger = logging.getLogger(__name__)
 
 
 def credentials():
@@ -118,6 +121,7 @@ def install(app, library):
         if not code:
             raise HTTPException(400, 'Instagram authorization was cancelled.')
         client, secret = credentials()
+        stage = 'exchange'
         try:
             async with httpx.AsyncClient(timeout=20) as http:
                 if entry[3]:
@@ -126,16 +130,20 @@ def install(app, library):
                     response.raise_for_status()
                     token = response.json()
                     headers = {'Authorization': 'Bearer ' + token['access_token']}
+                    stage = 'business'
                     business = await http.get('https://graph.facebook.com/v27.0/me',
                                               params={'fields': 'client_business_id'}, headers=headers)
                     business.raise_for_status()
                     business_id = business.json()['client_business_id']
+                    stage = 'accounts'
                     accounts = await http.get('https://graph.facebook.com/v27.0/me/assigned_instagram_accounts',
                                               params={'fields': 'id,username', 'limit': 2}, headers=headers)
                     accounts.raise_for_status()
                     account_data = accounts.json()
                     candidates = account_data['data']
                     if len(candidates) != 1 or account_data.get('paging', {}).get('next'):
+                        logger.warning('Instagram connection returned %s accounts (more=%s)',
+                                       len(candidates), bool(account_data.get('paging', {}).get('next')))
                         raise ValueError('Select exactly one Instagram account during authorization')
                     user = candidates[0]
                     if not str(user['id']).isdigit() or not business_id:
@@ -150,6 +158,17 @@ def install(app, library):
                 if result is None:
                     result = await legacy_exchange(http, client, secret, code)
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+            error_code = None
+            error_subcode = None
+            if isinstance(exc, httpx.HTTPStatusError):
+                try:
+                    error = exc.response.json().get('error', {})
+                    error_code = error.get('code') if isinstance(error.get('code'), int) else None
+                    error_subcode = error.get('error_subcode') if isinstance(error.get('error_subcode'), int) else None
+                except (ValueError, AttributeError):
+                    pass
+            logger.warning('Instagram connection failed: stage=%s error=%s code=%s subcode=%s',
+                           stage, type(exc).__name__, error_code, error_subcode)
             raise HTTPException(502, 'Could not connect the Instagram professional account. Try again.') from exc
         with jobs_db._conn() as con:
             if not con.execute('SELECT 1 FROM factory_channels WHERE id=?', (entry[2],)).fetchone():
