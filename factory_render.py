@@ -10,7 +10,7 @@ import tempfile
 import wave
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 MAX_LINES = 16
 MAX_LINE_LENGTH = 150
@@ -164,7 +164,12 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
     _rounded(box, (333 - width // 2 - 20, 880, 333 + width // 2 + 20, 949), 15, (12, 19, 28, 205))
     box.text((333 - width // 2, 888), text, font=font, fill='#ffffff')
     image = Image.alpha_composite(image.convert('RGBA'), overlay).convert('RGB')
-    image.save(path)
+    # Scale the entire composition, including captions, inside the vertical
+    # frame. A softened version of the scene fills the remaining space.
+    background = ImageEnhance.Brightness(image.filter(ImageFilter.GaussianBlur(35))).enhance(0.55)
+    inset = image.resize((612, 1088), Image.Resampling.LANCZOS)
+    background.paste(inset, ((720 - inset.width) // 2, (1280 - inset.height) // 2))
+    background.save(path)
 
 def _caption_chunks(text, limit=35):
     """Keep captions short enough to read on a vertical screen."""
