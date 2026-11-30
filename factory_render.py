@@ -49,9 +49,8 @@ def _rounded(draw, xy, radius, fill, outline=None, width=1):
 
 def _draw_office(draw):
     """A reusable scene drawn with simple vector primitives, not external assets."""
-    draw.rectangle((0, 0, 720, 1280), fill='#171b2b')
-    draw.rectangle((0, 0, 720, 824), fill='#d7d8d2')
-    draw.rectangle((0, 655, 720, 824), fill='#b5a89a')
+    draw.rectangle((0, 0, 720, 1280), fill='#d7d8d2')
+    draw.rectangle((0, 655, 720, 1280), fill='#b5a89a')
     # Windows, sky and a quiet city silhouette.
     _rounded(draw, (37, 158, 683, 610), 12, '#f6f3e9')
     draw.rectangle((49, 170, 671, 598), fill='#a9c6c6')
@@ -70,7 +69,7 @@ def _draw_office(draw):
         draw.ellipse(box, fill='#668b70')
     # Desk, keyboard and coffee cup.
     _rounded(draw, (18, 704, 702, 743), 9, '#69534d')
-    draw.rectangle((35, 742, 686, 824), fill='#9e7e69')
+    draw.rectangle((35, 742, 686, 1280), fill='#9e7e69')
     _rounded(draw, (260, 677, 453, 707), 8, '#314451')
     draw.rectangle((283, 640, 432, 682), fill='#536a71')
     _rounded(draw, (536, 672, 564, 704), 4, '#f1e7d8')
@@ -144,6 +143,9 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
         _rounded(d, (center-width//2, 263, center+width//2, 294), 13,
                  '#273b4b' if active else '#72817e')
         d.text((center-width//2+14, 269), label, font=_font(17), fill='#ffffff')
+    # Fill the vertical frame with the scene while keeping the cast in view.
+    image = image.resize((864, 1536), Image.Resampling.LANCZOS).crop((72, 0, 792, 1280))
+    d = ImageDraw.Draw(image)
     # Branded top line and headline remain well inside vertical-video safe margins.
     _rounded(d, (42, 48, 678, 137), 14, '#233343')
     d.text((62, 62), 'OFFICE  /  SHORT STORIES', font=_font(18), fill='#e6bb77')
@@ -154,15 +156,16 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
     if short_title != title.strip():
         short_title = short_title.rstrip()[:-1] + '…'
     d.text((62, 88), short_title, font=title_font, fill='#ffffff')
-    # Subtitles are kept away from the right-hand social app controls.
-    d.text((72, 860), speaker.upper()[:25], font=_font(22), fill='#edbd76')
+    # A compact translucent backing keeps captions readable over the scene.
     font = _font(46)
-    while d.textlength(text, font=font) > 552 and font.size > 14:
+    while d.textlength(text, font=font) > 500 and font.size > 14:
         font = _font(font.size - 2)
-    _rounded(d, (54, 912, 662, 1042), 18, '#111a25')
-    d.multiline_text((78, 948), text, font=font, fill='#ffffff', spacing=6)
-    d.rectangle((72, 1102, 126, 1107), fill='#e3b67a')
-    d.text((72, 1124), 'WORKPLACE STORIES', font=_font(18), fill='#c1c2bc')
+    width = int(d.textlength(text, font=font))
+    overlay = Image.new('RGBA', image.size, (0, 0, 0, 0))
+    box = ImageDraw.Draw(overlay)
+    _rounded(box, (360 - width // 2 - 20, 938, 360 + width // 2 + 20, 1007), 15, (12, 19, 28, 205))
+    box.text((360 - width // 2, 946), text, font=font, fill='#ffffff')
+    image = Image.alpha_composite(image.convert('RGBA'), overlay).convert('RGB')
     image.save(path)
 
 def _caption_chunks(text, limit=35):
