@@ -222,7 +222,7 @@ def install(app, password, library):
                 channel['connections'] = {'youtube': {'connected': bool(connection.get('refresh_token')),
                     'channel_title': connection.get('channel_title'), 'channel_id': connection.get('channel_id'),
                     'available': all(factory_youtube.credentials())}, 'instagram': {
-                        'connected': bool(instagram.get('access_token') and instagram.get('expires_at', 0) > time.time()),
+                        'connected': factory_instagram.connection_active(instagram),
                         'username': instagram.get('username'), 'available': all(factory_instagram.credentials())}}
                 auto_state = con.execute('SELECT status,error FROM factory_auto_state WHERE channel_id=?', (channel['id'],)).fetchone()
                 channel['auto_production'] = dict(auto_state) if auto_state else {'status': 'idle', 'error': None}

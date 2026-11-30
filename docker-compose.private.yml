@@ -16,6 +16,7 @@ services:
       YOUTUBE_OAUTH_REDIRECT_URI: ${YOUTUBE_OAUTH_REDIRECT_URI:-https://openshorts-dev.duckdns.org/api/factory/youtube/callback}
       INSTAGRAM_APP_ID: ${INSTAGRAM_APP_ID:-}
       INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
+      INSTAGRAM_CONFIG_ID: ${INSTAGRAM_CONFIG_ID:-}
       INSTAGRAM_OAUTH_REDIRECT_URI: ${INSTAGRAM_OAUTH_REDIRECT_URI:-https://openshorts-dev.duckdns.org/api/factory/instagram/callback}
       FACTORY_PUBLIC_SITE_URL: ${FACTORY_PUBLIC_SITE_URL:-https://openshorts-dev.duckdns.org}
       GOOGLE_TTS_CREDENTIALS_JSON: ${GOOGLE_TTS_CREDENTIALS_JSON:-}

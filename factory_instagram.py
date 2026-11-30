@@ -21,6 +21,13 @@ def credentials():
     return os.getenv('INSTAGRAM_APP_ID', '').strip(), os.getenv('INSTAGRAM_APP_SECRET', '').strip()
 
 
+def connection_active(connection):
+    expires = connection.get('expires_at')
+    return bool(connection.get('access_token') and connection.get('user_id') and
+                ((connection.get('auth_mode') == 'unified' and expires is None) or
+                 (isinstance(expires, (int, float)) and expires > time.time())))
+
+
 def redirect_uri():
     return os.getenv('INSTAGRAM_OAUTH_REDIRECT_URI', 'https://openshorts-dev.duckdns.org/api/factory/instagram/callback').strip()
 
@@ -55,6 +62,28 @@ def write_connection(root, channel_id, value):
         temporary.unlink(missing_ok=True)
 
 
+async def legacy_exchange(http, client, secret, code):
+    form = {'client_id': client, 'client_secret': secret, 'grant_type': 'authorization_code',
+            'redirect_uri': redirect_uri(), 'code': code}
+    short = await http.post('https://api.instagram.com/oauth/access_token', files={key: (None, value) for key, value in form.items()})
+    short.raise_for_status()
+    data = short.json()
+    short_data = data['data'][0] if isinstance(data.get('data'), list) else data
+    response = await http.get('https://graph.instagram.com/access_token', params={'grant_type': 'ig_exchange_token',
+                              'client_secret': secret, 'access_token': short_data['access_token']})
+    response.raise_for_status()
+    token = response.json()
+    profile = await http.get('https://graph.instagram.com/me', params={'fields': 'user_id,username,account_type'},
+                             headers={'Authorization': 'Bearer ' + token['access_token']})
+    profile.raise_for_status()
+    user = profile.json()
+    if user.get('account_type') not in {'BUSINESS', 'MEDIA_CREATOR'} or not user.get('user_id'):
+        raise ValueError('Instagram professional account required')
+    return {'access_token': token['access_token'], 'user_id': str(user['user_id']),
+            'username': user.get('username', ''), 'issued_at': time.time(),
+            'expires_at': time.time() + int(token['expires_in'])}
+
+
 def install(app, library):
     pending = {}
 
@@ -71,9 +100,14 @@ def install(app, library):
             if now - pending[old][0] > 600:
                 del pending[old]
         state = secrets.token_urlsafe(32)
-        pending[state] = (now, request.cookies.get('openshorts_owner'), str(channel_id))
+        config_id = os.getenv('INSTAGRAM_CONFIG_ID', '').strip()
+        pending[state] = (now, request.cookies.get('openshorts_owner'), str(channel_id), config_id)
         params = {'client_id': client, 'redirect_uri': redirect_uri(), 'response_type': 'code', 'state': state,
                   'scope': 'instagram_business_basic,instagram_business_content_publish'}
+        if config_id:
+            params.pop('scope')
+            params.update({'config_id': config_id, 'override_default_response_type': 'true', 'prompt': 'login'})
+            return RedirectResponse('https://www.facebook.com/dialog/oauth?' + urlencode(params))
         return RedirectResponse('https://www.instagram.com/oauth/authorize?' + urlencode(params))
 
     @app.get('/api/factory/instagram/callback')
@@ -86,30 +120,41 @@ def install(app, library):
         client, secret = credentials()
         try:
             async with httpx.AsyncClient(timeout=20) as http:
-                form = {'client_id': client, 'client_secret': secret, 'grant_type': 'authorization_code',
-                        'redirect_uri': redirect_uri(), 'code': code}
-                short = await http.post('https://api.instagram.com/oauth/access_token', files={key: (None, value) for key, value in form.items()})
-                short.raise_for_status()
-                data = short.json()
-                # Meta has returned both a single object and a data array across API versions.
-                short_data = data['data'][0] if isinstance(data.get('data'), list) else data
-                long = await http.get('https://graph.instagram.com/access_token', params={'grant_type': 'ig_exchange_token',
-                    'client_secret': secret, 'access_token': short_data['access_token']})
-                long.raise_for_status()
-                token = long.json()
-                profile = await http.get('https://graph.instagram.com/me', params={'fields': 'user_id,username,account_type'},
-                    headers={'Authorization': 'Bearer ' + token['access_token']})
-                profile.raise_for_status()
-                user = profile.json()
-                if user.get('account_type') not in {'BUSINESS', 'MEDIA_CREATOR'} or not user.get('user_id'):
-                    raise ValueError('Instagram professional account required')
+                if entry[3]:
+                    response = await http.get('https://graph.facebook.com/v27.0/oauth/access_token',
+                        params={'client_id': client, 'client_secret': secret, 'code': code})
+                    response.raise_for_status()
+                    token = response.json()
+                    headers = {'Authorization': 'Bearer ' + token['access_token']}
+                    business = await http.get('https://graph.facebook.com/v27.0/me',
+                                              params={'fields': 'client_business_id'}, headers=headers)
+                    business.raise_for_status()
+                    business_id = business.json()['client_business_id']
+                    accounts = await http.get('https://graph.facebook.com/v27.0/me/assigned_instagram_accounts',
+                                              params={'fields': 'id,username', 'limit': 2}, headers=headers)
+                    accounts.raise_for_status()
+                    account_data = accounts.json()
+                    candidates = account_data['data']
+                    if len(candidates) != 1 or account_data.get('paging', {}).get('next'):
+                        raise ValueError('Select exactly one Instagram account during authorization')
+                    user = candidates[0]
+                    if not str(user['id']).isdigit() or not business_id:
+                        raise ValueError('Invalid Instagram account')
+                    expires_in = token.get('expires_in')
+                    result = {'auth_mode': 'unified', 'config_id': entry[3], 'client_business_id': business_id,
+                              'access_token': token['access_token'], 'user_id': str(user['id']),
+                              'username': user.get('username', ''), 'issued_at': time.time(),
+                              'expires_at': time.time() + int(expires_in) if expires_in else None}
+                else:
+                    result = None
+                if result is None:
+                    result = await legacy_exchange(http, client, secret, code)
         except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
             raise HTTPException(502, 'Could not connect the Instagram professional account. Try again.') from exc
         with jobs_db._conn() as con:
             if not con.execute('SELECT 1 FROM factory_channels WHERE id=?', (entry[2],)).fetchone():
                 raise HTTPException(404, 'Project no longer exists.')
-        write_connection(library.root, entry[2], {'access_token': token['access_token'], 'user_id': str(user['user_id']),
-                         'username': user.get('username', ''), 'issued_at': time.time(), 'expires_at': time.time() + int(token['expires_in'])})
+        write_connection(library.root, entry[2], result)
         return RedirectResponse(f'/#app?tab=factory&project={entry[2]}&view=settings', status_code=303)
 
     @app.delete('/api/factory/channels/{channel_id}/instagram/connection')
@@ -148,7 +193,7 @@ def install(app, library):
             if con.execute("SELECT 1 FROM factory_render_jobs WHERE idea_id=? AND status='processing'", (str(idea_id),)).fetchone():
                 raise HTTPException(409, 'Wait for rendering to finish before publishing.')
             connection = read_connection(library.root, row['channel_id'])
-            if not connection.get('access_token') or not connection.get('user_id') or connection.get('expires_at', 0) <= time.time():
+            if not connection_active(connection):
                 raise HTTPException(409, 'Connect the project’s Instagram account first.')
             path = Path(library.root) / 'factory' / str(idea_id) / f"{row['revision']}.mp4"
             if not path.is_file() or not path.stat().st_size:
@@ -167,7 +212,7 @@ def install(app, library):
         try:
             base = public_site()
             async with httpx.AsyncClient(timeout=httpx.Timeout(30, connect=15), follow_redirects=False) as http:
-                if connection['expires_at'] - time.time() < 14 * 86400 and time.time() - connection.get('issued_at', 0) >= 86400:
+                if connection.get('auth_mode') != 'unified' and connection['expires_at'] - time.time() < 14 * 86400 and time.time() - connection.get('issued_at', 0) >= 86400:
                     refreshed = await http.get('https://graph.instagram.com/refresh_access_token',
                         params={'grant_type': 'ig_refresh_token', 'access_token': connection['access_token']})
                     refreshed.raise_for_status()
@@ -178,7 +223,8 @@ def install(app, library):
                 with jobs_db._conn() as con:
                     con.execute('DELETE FROM factory_media_grants WHERE expires_at<?', (time.time(),))
                     con.execute('INSERT INTO factory_media_grants VALUES (?,?,?,?)', (digest, str(idea_id), revision, time.time() + 1800))
-                endpoint = 'https://graph.instagram.com/v27.0/' + connection['user_id']
+                graph = 'https://graph.facebook.com/v27.0/' if connection.get('auth_mode') == 'unified' else 'https://graph.instagram.com/v27.0/'
+                endpoint = graph + connection['user_id']
                 headers = {'Authorization': 'Bearer ' + connection['access_token']}
                 created = await http.post(endpoint + '/media', headers=headers,
                     json={'media_type': 'REELS', 'video_url': base + '/api/factory/media/' + token_value,
@@ -188,7 +234,7 @@ def install(app, library):
                 if not container_id.isdigit():
                     raise ValueError('Invalid Instagram container')
                 for _ in range(30):
-                    status = await http.get('https://graph.instagram.com/v27.0/' + container_id,
+                    status = await http.get(graph + container_id,
                                             params={'fields': 'status_code'}, headers=headers)
                     status.raise_for_status()
                     state = status.json().get('status_code')
