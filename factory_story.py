@@ -1,16 +1,28 @@
 """Generate original workplace skit drafts for the private workspace."""
 import os
 import json
+import time
 
 from google import genai
-from google.genai import types
+from google.genai import types, errors
+
+
+def _generate_with_retry(client, **kwargs):
+    """Retry transient Gemini server failures before stopping production."""
+    for attempt in range(4):
+        try:
+            return client.models.generate_content(**kwargs)
+        except errors.ServerError as exc:
+            if attempt == 3 or not 500 <= exc.code < 600:
+                raise
+            time.sleep(2 ** (attempt + 1))
 
 
 def generate_ideas(style: str, count: int, api_key: str) -> list[str]:
     """Generate original, concise concepts; validate before saving any of them."""
     client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000))
     try:
-        result = client.models.generate_content(
+        result = _generate_with_retry(client,
             model=os.environ.get('GEMINI_MODEL', 'gemini-3.1-flash-lite'),
             contents=(f'Create {count} distinct original workplace comedy ideas for short vertical videos. '
                       'Each should describe a setup and comic payoff in one or two sentences. '
@@ -42,7 +54,7 @@ def generate_script(idea: str, api_key: str) -> str:
     )
     client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000))
     try:
-        result = client.models.generate_content(
+        result = _generate_with_retry(client,
             model=os.environ.get('GEMINI_MODEL', 'gemini-3.1-flash-lite'), contents=prompt,
             config=types.GenerateContentConfig(max_output_tokens=1400, temperature=0.8))
         script = (result.text or '').strip()

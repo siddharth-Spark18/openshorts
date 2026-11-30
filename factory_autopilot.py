@@ -83,10 +83,14 @@ async def produce_next(app):
                         ('idle' if exc.status_code == 409 else 'failed', None if exc.status_code == 409 else str(exc.detail), jobs_db._utcnow(), chosen['id']))
         return False
     except Exception as exc:
+        from google.genai import errors as genai_errors
         print(f'Automatic production failed: {type(exc).__name__}')
+        message = ('The story service is temporarily unavailable after several attempts. Retry production later.'
+                   if isinstance(exc, genai_errors.ServerError) else
+                   'Automatic production stopped. Check your Gemini key, storage, and server logs, then retry.')
         with jobs_db._conn() as con:
             con.execute("UPDATE factory_auto_state SET status='failed',error=?,updated_at=? WHERE channel_id=?",
-                        ('Automatic production stopped. Check your Gemini key, storage, and server logs, then retry.', jobs_db._utcnow(), chosen['id']))
+                        (message, jobs_db._utcnow(), chosen['id']))
         return False
 
 

@@ -31,3 +31,32 @@ def test_idea_generation_uses_style_and_closes_client(monkeypatch):
     assert len(factory_story.generate_ideas('Dry humor', 3, 'key')) == 3
     assert 'Dry humor' in calls[0]['contents']
     assert closed == [True]
+
+
+def test_story_generation_retries_transient_server_errors(monkeypatch):
+    from google.genai import errors
+    calls, delays, closed = [], [], []
+    def generate_content(**kwargs):
+        calls.append(kwargs)
+        if len(calls) < 3:
+            raise errors.ServerError(503, {'error': {'message': 'unavailable'}})
+        return SimpleNamespace(text='["A chaotic staff meeting"]')
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content), close=lambda: closed.append(True))
+    monkeypatch.setattr(factory_story.genai, 'Client', lambda **kwargs: client)
+    monkeypatch.setattr(factory_story.time, 'sleep', delays.append)
+    assert factory_story.generate_ideas('Dry humor', 1, 'key') == ['A chaotic staff meeting']
+    assert len(calls) == 3 and delays == [2, 4] and closed == [True]
+
+
+def test_story_generation_stops_after_bounded_server_retries(monkeypatch):
+    from google.genai import errors
+    calls, closed = [], []
+    def fail(**kwargs):
+        calls.append(1)
+        raise errors.ServerError(503, {'error': {'message': 'unavailable'}})
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=fail), close=lambda: closed.append(True))
+    monkeypatch.setattr(factory_story.genai, 'Client', lambda **kwargs: client)
+    monkeypatch.setattr(factory_story.time, 'sleep', lambda delay: None)
+    with pytest.raises(errors.ServerError):
+        factory_story.generate_script('A staff meeting', 'key')
+    assert len(calls) == 4 and closed == [True]
