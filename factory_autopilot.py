@@ -39,10 +39,11 @@ async def produce_next(app):
             instagram = factory_instagram.read_connection(app.state.factory_library.root, row['id'])
             connected = [platform for platform, ready in (('youtube', bool(youtube.get('refresh_token'))),
                          ('instagram', bool(instagram.get('access_token')))) if ready]
-            if connected:
-                buffered = con.execute("SELECT COUNT(DISTINCT idea_id) AS n FROM factory_publish_queue WHERE channel_id=? AND status IN ('pending','processing') AND platform IN (%s)" % ','.join('?' for _ in connected), (row['id'], *connected)).fetchone()['n']
-            else:
-                buffered = con.execute("SELECT COUNT(DISTINCT idea_id) AS n FROM factory_publish_queue WHERE channel_id=? AND status IN ('pending','processing')", (row['id'],)).fetchone()['n']
+            # Without a destination nothing can leave the queue, so do not
+            # spend compute or generate an unbounded backlog of skits.
+            if not connected:
+                continue
+            buffered = con.execute("SELECT COUNT(DISTINCT idea_id) AS n FROM factory_publish_queue WHERE channel_id=? AND status IN ('pending','processing') AND platform IN (%s)" % ','.join('?' for _ in connected), (row['id'], *connected)).fetchone()['n']
             if buffered < row['daily_target']:
                 chosen = row
                 break

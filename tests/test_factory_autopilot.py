@@ -13,6 +13,7 @@ from owner_workspace import ClipLibrary, install
 def test_autopilot_generates_renders_and_queues_one_video(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
     monkeypatch.setenv('GEMINI_API_KEY', 'key')
+    monkeypatch.setattr(factory_autopilot.factory_youtube, 'read_connection', lambda root, channel: {'refresh_token': 'test'})
     monkeypatch.setattr(factory_story, 'generate_ideas', lambda style, count, key: ['A meeting that refuses to end'])
     monkeypatch.setattr(factory_story, 'generate_script', lambda idea, key: 'Boss: This meeting is over.\nWorker: Finally.')
     def render(script, output):
@@ -50,3 +51,17 @@ def test_autopilot_does_not_generate_for_manual_mode(tmp_path, monkeypatch):
         client.post('/owner/login', data={'password': 'password'})
         client.post('/api/factory/channels', json={'name': 'Office', 'content_type': 'workplace_skits'})
         assert not client.portal.call(factory_autopilot.produce_next, app)
+
+
+def test_autopilot_does_not_generate_without_connected_destination(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
+    monkeypatch.setenv('GEMINI_API_KEY', 'key')
+    jobs_db.init_db()
+    app = FastAPI()
+    install(app, 'password', ClipLibrary(tmp_path / 'library'))
+    with TestClient(app, follow_redirects=False) as client:
+        client.post('/owner/login', data={'password': 'password'})
+        project = client.post('/api/factory/channels', json={'name': 'Office', 'content_type': 'workplace_skits'}).json()['id']
+        client.put(f'/api/factory/channels/{project}/settings', json={'style': '', 'daily_target': 1, 'publishing_mode': 'automatic'})
+        assert not client.portal.call(factory_autopilot.produce_next, app)
+        assert client.get('/api/factory/channels').json()['channels'][0]['ideas'] == []
