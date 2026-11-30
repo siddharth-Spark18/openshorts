@@ -1,5 +1,6 @@
 """Project-scoped YouTube authorization; refresh tokens never leave the server."""
 import base64
+import asyncio
 import hashlib
 import json
 import os
@@ -118,7 +119,7 @@ def install(app, library):
     async def publish(idea_id: UUID, expected_revision: int | None = None):
         with jobs_db._conn() as con:
             con.execute('BEGIN IMMEDIATE')
-            row = con.execute("SELECT i.channel_id,i.idea,s.revision FROM factory_ideas i "
+            row = con.execute("SELECT i.channel_id,i.idea,s.script,s.revision FROM factory_ideas i "
                 "JOIN factory_scripts s ON s.idea_id=i.id JOIN factory_renders r ON r.idea_id=i.id AND r.revision=s.revision "
                 "JOIN factory_review_queue q ON q.idea_id=i.id AND q.revision=s.revision "
                 "WHERE i.id=? AND i.status='approved' AND s.status='approved' AND q.status='approved'", (str(idea_id),)).fetchone()
@@ -146,6 +147,8 @@ def install(app, library):
         revision = row['revision']
         upload_started = False
         try:
+            import factory_metadata
+            metadata = await asyncio.to_thread(factory_metadata.generate, row['idea'], row['script'], 'youtube')
             client_id, client_secret = credentials()
             if not client_id or not client_secret:
                 raise ValueError('YouTube credentials are not configured')
@@ -157,8 +160,7 @@ def install(app, library):
                 start = await http.post(UPLOAD_URL, params={'uploadType': 'resumable', 'part': 'snippet,status'},
                     headers={'Authorization': 'Bearer ' + access_token, 'X-Upload-Content-Type': 'video/mp4',
                              'X-Upload-Content-Length': str(path.stat().st_size)},
-                    json={'snippet': {'title': row['idea'][:90].strip() + ' #shorts',
-                                      'description': 'An original workplace skit. #shorts'},
+                    json={'snippet': {'title': metadata['title'], 'description': metadata['description']},
                           'status': {'privacyStatus': 'public', 'selfDeclaredMadeForKids': False}})
                 start.raise_for_status()
                 location = start.headers['location']
