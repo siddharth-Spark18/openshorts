@@ -218,6 +218,11 @@ def install(app, password, library):
         import factory_performance as performance
         return await performance.fetch(library.root, str(channel_id))
 
+    @app.get('/api/factory/channels/{channel_id}/performance/{idea_id}/{revision}/retention')
+    async def factory_retention(channel_id: UUID, idea_id: UUID, revision: int):
+        import factory_performance as performance
+        return await performance.youtube_retention(library.root, str(channel_id), str(idea_id), revision)
+
     @app.get("/api/factory/channels")
     def list_factory_channels():
         with jobs_db._conn() as con:
@@ -236,6 +241,7 @@ def install(app, password, library):
                 instagram = factory_instagram.read_connection(library.root, channel['id'])
                 channel['connections'] = {'youtube': {'connected': bool(connection.get('refresh_token')),
                     'channel_title': connection.get('channel_title'), 'channel_id': connection.get('channel_id'),
+                    'analytics_connected': factory_youtube.ANALYTICS_SCOPE in connection.get('scopes', []),
                     'available': all(factory_youtube.credentials())}, 'instagram': {
                         'connected': factory_instagram.connection_active(instagram),
                         'username': instagram.get('username'), 'available': all(factory_instagram.credentials())}}

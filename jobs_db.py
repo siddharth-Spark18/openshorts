@@ -193,6 +193,15 @@ def init_db() -> None:
                     channel_id TEXT PRIMARY KEY, status TEXT NOT NULL, error TEXT, updated_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS factory_performance_snapshots (
+                    idea_id TEXT NOT NULL, revision INTEGER NOT NULL, platform TEXT NOT NULL,
+                    metrics_json TEXT NOT NULL, observed_at TEXT NOT NULL,
+                    PRIMARY KEY(idea_id, revision, platform)
+                );
+                CREATE TABLE IF NOT EXISTS factory_performance_refresh (
+                    channel_id TEXT PRIMARY KEY, attempted_at REAL NOT NULL
+                );
+
                 -- Generic key-value store for persisted settings (API keys, etc.).
                 CREATE TABLE IF NOT EXISTS settings (
                     key   TEXT PRIMARY KEY,

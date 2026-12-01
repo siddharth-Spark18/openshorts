@@ -37,6 +37,9 @@ def test_youtube_oauth_is_project_scoped_and_keeps_tokens_private(tmp_path, monk
     query = parse_qs(urlparse(auth.headers['location']).query)
     assert query['code_challenge_method'] == ['S256']
     assert 'youtube.upload' in query['scope'][0]
+    assert factory_youtube.ANALYTICS_SCOPE not in query['scope'][0]
+    analytics = client.get(f'/api/factory/channels/{first}/youtube/connect?analytics=true')
+    assert factory_youtube.ANALYTICS_SCOPE in parse_qs(urlparse(analytics.headers['location']).query)['scope'][0]
     state = query['state'][0]
     callback = client.get('/api/factory/youtube/callback', params={'state': state, 'code': 'example'})
     assert callback.status_code == 303

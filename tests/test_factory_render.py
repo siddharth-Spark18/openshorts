@@ -42,6 +42,19 @@ def test_caption_chunks_preserve_words_and_stay_short():
     assert len(chunks) > 1 and all(len(chunk) <= 35 for chunk in chunks)
 
 
+def test_caption_positions_hold_during_audio_pauses():
+    assert factory_render._caption_positions(['hello', 'world'], [1, 0, 0, 1]) == [0, 0, 0, 1]
+
+
+def test_long_silent_gap_is_rejected(tmp_path):
+    path = tmp_path / 'pause.wav'
+    with wave.open(str(path), 'wb') as output:
+        output.setnchannels(1); output.setsampwidth(2); output.setframerate(8000)
+        output.writeframes((b'\x00\x20' * 8000) + (b'\x00\x00' * 40000) + (b'\x00\x20' * 8000))
+    with pytest.raises(factory_render.RenderQualityError, match='long silent gap'):
+        factory_render._validate_speech(path)
+
+
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='ffmpeg unavailable')
 def test_offline_render_produces_playable_video(tmp_path):
     speech = tmp_path / 'fake-speech'

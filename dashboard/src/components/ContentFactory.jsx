@@ -41,7 +41,29 @@ function factoryView() {
   return ['settings', 'voices', 'performance'].includes(params.get('view')) ? params.get('view') : 'drafts';
 }
 
-function Performance({ channelId }) {
+function Retention({ channelId, row }) {
+  const [points, setPoints] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  async function load() {
+    setLoading(true); setError('');
+    try {
+      const data = await apiJson(`/api/factory/channels/${channelId}/performance/${row.idea_id}/${row.revision}/retention`);
+      setPoints(data.points);
+    } catch (e) { setError(e.detail || 'Retention data is unavailable.'); }
+    finally { setLoading(false); }
+  }
+  const maximum = Math.max(1, ...(points || []).map(point => point.ratio));
+  const coordinates = (points || []).map(point => `${Math.max(0, Math.min(100, point.position * 100))},${50 - Math.max(0, point.ratio) / maximum * 46}`).join(' ');
+  return <div className="mt-4 border-t border-rule pt-4"><button type="button" onClick={load} disabled={loading} className="text-brass text-sm hover:underline">{loading ? 'Loading retention…' : points ? 'Refresh retention' : 'Show audience retention'}</button>
+    {error && <p role="alert" className="text-danger text-sm mt-2">{error}</p>}
+    {points && points.length === 0 && <p className="text-muted text-sm mt-2">YouTube has not provided retention data for this video yet.</p>}
+    {points && points.length > 0 && <div className="mt-3 max-w-xl"><p className="text-xs text-muted">Audience watch ratio · top of chart {Math.round(maximum * 100)}%</p><svg className="w-full h-32 mt-2" viewBox="0 0 100 50" preserveAspectRatio="none" role="img" aria-label="Audience watch ratio across the video"><path d="M0 4V50H100" fill="none" stroke="currentColor" opacity=".25" strokeWidth=".5"/><polyline points={coordinates} fill="none" stroke="#b98b4c" strokeWidth="1.2" vectorEffect="non-scaling-stroke"/></svg><div className="flex justify-between text-xs text-muted"><span>Start</span><span>End</span></div><p className="text-xs text-muted mt-2">Values above 100% can occur when viewers replay a section.</p></div>}
+  </div>;
+}
+
+export function Performance({ channel }) {
+  const channelId = channel.id;
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -55,11 +77,12 @@ function Performance({ channelId }) {
   const metric = value => value == null ? '—' : Number(value).toLocaleString();
   return <div className="space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="font-display text-2xl text-ink">Published performance</h2><p className="text-sm text-muted mt-1">Recent posts published through this project. Metrics are fetched from each platform.</p></div><button type="button" className="btn-ghost px-4 py-2" onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Refresh metrics'}</button></div>
+    {channel.connections.youtube.connected && !channel.connections.youtube.analytics_connected && <div className="rounded-xl border border-rule bg-paper2 p-4 text-sm text-muted">Connect YouTube Analytics to see watch time and average percentage watched. Google will ask for permission to read analytics. <a className="text-brass underline" href={`/api/factory/channels/${channelId}/youtube/connect?analytics=true`}>Connect analytics</a></div>}
     {error && <p role="alert" className="text-danger text-sm">{error}</p>}
     {data && Object.values(data.errors).map(message => <p role="alert" className="text-danger text-sm" key={message}>{message}</p>)}
     {data && data.publications.length === 0 && <div className="card p-6 text-muted">No published videos found for this project yet.</div>}
-    {data && <div className="space-y-3">{data.publications.map(row => <article className="card p-5" key={`${row.idea_id}-${row.revision}-${row.platform}`}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs uppercase tracking-wide text-muted">{row.platform === 'youtube' ? 'YouTube' : 'Instagram'}</p><h3 className="text-ink font-medium mt-1">{row.idea}</h3></div><time className="text-xs text-muted">{new Date(row.updated_at).toLocaleDateString()}</time></div><dl className="flex flex-wrap gap-8 mt-4 text-sm">{[['Views', row.metrics?.views], ['Likes', row.metrics?.likes], ['Comments', row.metrics?.comments]].map(([label, value]) => <div key={label}><dt className="text-muted">{label}</dt><dd className="text-ink font-semibold mt-1">{metric(value)}</dd></div>)}</dl>{!row.metrics && <p className="text-xs text-muted mt-3">Metrics unavailable for this post.</p>}</article>)}</div>}
-    <p className="text-xs text-muted">A dash means the platform did not provide that metric. Watch time and retention are not included yet.</p>
+    {data && <div className="space-y-3">{data.publications.map(row => <article className="card p-5" key={`${row.idea_id}-${row.revision}-${row.platform}`}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs uppercase tracking-wide text-muted">{row.platform === 'youtube' ? 'YouTube' : 'Instagram'}</p><h3 className="text-ink font-medium mt-1">{row.idea}</h3></div><time className="text-xs text-muted">{new Date(row.updated_at).toLocaleDateString()}</time></div><dl className="flex flex-wrap gap-8 mt-4 text-sm">{[['Views', row.metrics?.views], ['Likes', row.metrics?.likes], ['Comments', row.metrics?.comments], ...(row.platform === 'youtube' ? [['Watch time (min)', row.metrics?.watch_minutes], ['Avg. view (sec)', row.metrics?.average_seconds], ['Avg. watched (%)', row.metrics?.average_percentage], ['Engaged views', row.metrics?.engaged_views]] : [])].map(([label, value]) => <div key={label}><dt className="text-muted">{label}</dt><dd className="text-ink font-semibold mt-1">{metric(value)}</dd></div>)}</dl>{!row.metrics && <p className="text-xs text-muted mt-3">Metrics unavailable for this post.</p>}{row.platform === 'youtube' && channel.connections.youtube.analytics_connected && <Retention channelId={channelId} row={row}/>}</article>)}</div>}
+    <p className="text-xs text-muted">A dash means the platform did not provide that metric. YouTube Analytics can take time to process new videos.</p>
   </div>;
 }
 
@@ -393,7 +416,7 @@ export default function ContentFactory() {
         </div>
       </header>
       <nav aria-label="Project sections" className="flex gap-1 border-b border-rule overflow-x-auto">{[['drafts', <LayoutGrid size={16}/>, 'Production'], ['performance', <ListVideo size={16}/>, 'Performance'], ['settings', <Settings2 size={16}/>, 'Settings & accounts'], ['voices', <Clapperboard size={16}/>, 'Voices']].map(([id, icon, label]) => <button type="button" key={id} onClick={() => openView(id)} aria-current={view === id ? 'page' : undefined} className={`inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-3.5 text-[13px] sm:text-sm whitespace-nowrap border-b-2 transition-colors ${view === id ? 'border-brass text-ink' : 'border-transparent text-muted hover:text-ink'}`}>{icon}{label}</button>)}</nav>
-      {view === 'performance' && <Performance key={selected.id} channelId={selected.id} />}
+      {view === 'performance' && <Performance key={selected.id} channel={selected} />}
       {view === 'settings' && <div className="max-w-3xl card p-6 sm:p-8"><ProjectSettings key={selected.id} channel={selected} busy={busy} save={saveSettings} disconnectAccount={disconnectAccount} retryProduction={retryProduction} /></div>}
       {view === 'voices' && <div className="max-w-3xl card p-6 sm:p-8"><VoiceSettings key={selected.id} channel={selected} busy={busy} save={saveVoice} /></div>}
       {view === 'drafts' && <div className="space-y-7">

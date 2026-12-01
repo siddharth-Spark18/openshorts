@@ -19,6 +19,7 @@ from fastapi.responses import RedirectResponse
 import jobs_db
 
 SCOPES = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly'
+ANALYTICS_SCOPE = 'https://www.googleapis.com/auth/yt-analytics.readonly'
 TOKEN_URL = 'https://oauth2.googleapis.com/token'
 CHANNELS_URL = 'https://www.googleapis.com/youtube/v3/channels'
 UPLOAD_URL = 'https://www.googleapis.com/upload/youtube/v3/videos'
@@ -59,7 +60,7 @@ def install(app, library):
     pending = {}
 
     @app.get('/api/factory/channels/{channel_id}/youtube/connect')
-    def connect(channel_id: UUID, request: Request):
+    def connect(channel_id: UUID, request: Request, analytics: bool = False):
         client, secret = credentials()
         if not client or not secret:
             raise HTTPException(503, 'YouTube credentials are not configured on the server.')
@@ -72,9 +73,9 @@ def install(app, library):
                 del pending[old]
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
-        pending[state] = (now, request.cookies.get('openshorts_owner'), verifier, str(channel_id))
+        pending[state] = (now, request.cookies.get('openshorts_owner'), verifier, str(channel_id), analytics)
         query = urlencode({'client_id': client, 'redirect_uri': redirect_uri(), 'response_type': 'code',
-                           'scope': SCOPES, 'access_type': 'offline', 'prompt': 'consent', 'state': state,
+                           'scope': SCOPES + (' ' + ANALYTICS_SCOPE if analytics else ''), 'access_type': 'offline', 'prompt': 'consent', 'state': state,
                            'code_challenge': challenge, 'code_challenge_method': 'S256'})
         return RedirectResponse('https://accounts.google.com/o/oauth2/v2/auth?' + query)
 
@@ -106,8 +107,12 @@ def install(app, library):
         with jobs_db._conn() as con:
             if not con.execute('SELECT 1 FROM factory_channels WHERE id=?', (entry[3],)).fetchone():
                 raise HTTPException(404, 'Project no longer exists.')
+        previous = read_connection(library.root, entry[3])
+        if entry[4] and previous.get('channel_id') and previous['channel_id'] != channels[0]['id']:
+            raise HTTPException(409, 'Select the YouTube channel already connected to this project.')
         write_connection(library.root, entry[3], {'refresh_token': token['refresh_token'],
-                         'channel_id': channels[0]['id'], 'channel_title': channels[0]['snippet']['title']})
+                         'channel_id': channels[0]['id'], 'channel_title': channels[0]['snippet']['title'],
+                         'scopes': token.get('scope', '').split()})
         return RedirectResponse(f'/#app?tab=factory&project={entry[3]}&view=settings', status_code=303)
 
     @app.delete('/api/factory/channels/{channel_id}/youtube/connection')

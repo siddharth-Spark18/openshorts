@@ -1,11 +1,16 @@
 """Fetch basic, current metrics for videos published by a factory project."""
 import asyncio
+import json
+import re
+from datetime import datetime, timezone
 
 import httpx
 
 import factory_instagram
 import factory_youtube
 import jobs_db
+
+ANALYTICS_URL = 'https://youtubeanalytics.googleapis.com/v2/reports'
 
 
 async def _youtube(root, channel_id, ids):
@@ -53,6 +58,69 @@ async def _instagram(root, channel_id, ids):
     return {pair[0]: pair[1] for pair in pairs if isinstance(pair, tuple) and pair[1] is not None}
 
 
+async def _youtube_analytics(root, channel_id, ids):
+    """Fetch per-video watch metrics only when the owner has granted access."""
+    connection = factory_youtube.read_connection(root, channel_id)
+    if not ids or factory_youtube.ANALYTICS_SCOPE not in connection.get('scopes', []):
+        return {}
+    client_id, secret = factory_youtube.credentials()
+    async with httpx.AsyncClient(timeout=15) as http:
+        token = await http.post(factory_youtube.TOKEN_URL, data={'client_id': client_id, 'client_secret': secret,
+            'refresh_token': connection['refresh_token'], 'grant_type': 'refresh_token'})
+        token.raise_for_status()
+        headers = {'Authorization': 'Bearer ' + token.json()['access_token']}
+        limit = asyncio.Semaphore(4)
+        async def load(video_id):
+            if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', video_id):
+                return video_id, None
+            async with limit:
+                response = await http.get(ANALYTICS_URL, headers=headers, params={
+                    'ids': 'channel==MINE', 'startDate': '2005-01-01',
+                    'endDate': datetime.now(timezone.utc).date().isoformat(),
+                    'metrics': 'estimatedMinutesWatched,averageViewDuration,averageViewPercentage,engagedViews',
+                    'filters': 'video==' + video_id})
+                response.raise_for_status()
+                rows = response.json().get('rows', [])
+                if not rows:
+                    return video_id, None
+                values = rows[0]
+                return video_id, dict(zip(('watch_minutes', 'average_seconds', 'average_percentage', 'engaged_views'), values))
+        pairs = await asyncio.gather(*(load(video_id) for video_id in ids[:20]), return_exceptions=True)
+    if pairs and all(isinstance(pair, BaseException) for pair in pairs):
+        raise ValueError('YouTube Analytics is unavailable.')
+    return {pair[0]: pair[1] for pair in pairs if isinstance(pair, tuple) and pair[1] is not None}
+
+
+async def youtube_retention(root, channel_id, idea_id, revision):
+    """Return the audience watch ratio for a single owned publication."""
+    from fastapi import HTTPException
+    with jobs_db._conn() as con:
+        row = con.execute("SELECT p.remote_id FROM factory_publications p JOIN factory_ideas i ON i.id=p.idea_id "
+            "WHERE i.channel_id=? AND p.idea_id=? AND p.revision=? AND p.platform='youtube' AND p.status='published'",
+            (str(channel_id), str(idea_id), revision)).fetchone()
+    if not row or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', row['remote_id'] or ''):
+        raise HTTPException(404, 'Published YouTube video not found.')
+    connection = factory_youtube.read_connection(root, channel_id)
+    if factory_youtube.ANALYTICS_SCOPE not in connection.get('scopes', []):
+        raise HTTPException(409, 'Connect YouTube Analytics to view retention.')
+    client_id, secret = factory_youtube.credentials()
+    try:
+        async with httpx.AsyncClient(timeout=20) as http:
+            token = await http.post(factory_youtube.TOKEN_URL, data={'client_id': client_id, 'client_secret': secret,
+                'refresh_token': connection['refresh_token'], 'grant_type': 'refresh_token'})
+            token.raise_for_status()
+            response = await http.get(ANALYTICS_URL, headers={'Authorization': 'Bearer ' + token.json()['access_token']},
+                params={'ids': 'channel==MINE', 'startDate': '2005-01-01',
+                        'endDate': datetime.now(timezone.utc).date().isoformat(),
+                        'metrics': 'audienceWatchRatio', 'dimensions': 'elapsedVideoTimeRatio',
+                        'filters': 'video==' + row['remote_id']})
+            response.raise_for_status()
+            points = [{'position': float(r[0]), 'ratio': float(r[1])} for r in response.json().get('rows', []) if len(r) >= 2]
+            return {'points': points}
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(502, 'Retention data is unavailable. Check Analytics access or try again later.') from exc
+
+
 async def fetch(root, channel_id):
     with jobs_db._conn() as con:
         rows = [dict(row) for row in con.execute(
@@ -63,14 +131,52 @@ async def fetch(root, channel_id):
     ids = {platform: list(dict.fromkeys(str(r['remote_id']) for r in rows if r['platform'] == platform))
            for platform in ('youtube', 'instagram')}
     results = await asyncio.gather(_youtube(root, channel_id, ids['youtube']),
-                                   _instagram(root, channel_id, ids['instagram']), return_exceptions=True)
+                                   _instagram(root, channel_id, ids['instagram']),
+                                   _youtube_analytics(root, channel_id, ids['youtube']), return_exceptions=True)
     errors, metrics = {}, {}
-    for platform, result in zip(('youtube', 'instagram'), results):
+    for platform, result in zip(('youtube', 'instagram', 'youtube_analytics'), results):
         if isinstance(result, BaseException):
-            errors[platform] = f'Could not load {platform.title()} metrics. Check the account connection and permissions.'
+            errors[platform] = ('Could not load YouTube Analytics. Check that the API is enabled and the channel has granted analytics access.'
+                                if platform == 'youtube_analytics' else
+                                f'Could not load {platform.title()} metrics. Check the account connection and permissions.')
             metrics[platform] = {}
         else:
             metrics[platform] = result
     for row in rows:
         row['metrics'] = metrics.get(row['platform'], {}).get(str(row['remote_id']))
+        if row['platform'] == 'youtube' and row['metrics'] is not None:
+            row['metrics'].update(metrics['youtube_analytics'].get(str(row['remote_id']), {}))
+    with jobs_db._conn() as con:
+        for row in rows:
+            if row['metrics'] is not None:
+                con.execute('INSERT INTO factory_performance_snapshots VALUES (?,?,?,?,?) '
+                            'ON CONFLICT(idea_id,revision,platform) DO UPDATE SET metrics_json=excluded.metrics_json,observed_at=excluded.observed_at',
+                            (row['idea_id'], row['revision'], row['platform'], json.dumps(row['metrics']), jobs_db._utcnow()))
     return {'publications': rows, 'errors': errors}
+
+
+def feedback(channel_id):
+    """Select a few observed ideas using comparable YouTube engagement data."""
+    with jobs_db._conn() as con:
+        rows = con.execute("SELECT i.id,i.idea,s.metrics_json FROM factory_performance_snapshots s "
+                           "JOIN factory_ideas i ON i.id=s.idea_id "
+                           "JOIN factory_publications p ON p.idea_id=s.idea_id AND p.revision=s.revision AND p.platform=s.platform "
+                           "WHERE i.channel_id=? AND s.platform='youtube' AND p.status='published' "
+                           "AND s.observed_at>=datetime('now','-30 days') ORDER BY s.observed_at DESC LIMIT 50", (str(channel_id),)).fetchall()
+    eligible, seen = [], set()
+    for row in rows:
+        try:
+            data = json.loads(row['metrics_json'])
+            if row['id'] in seen or data.get('likes') is None or data.get('comments') is None:
+                continue
+            views = int(data.get('views') or 0)
+            if views < 50:
+                continue
+            seen.add(row['id'])
+            engagement = (int(data['likes']) + int(data['comments'])) / views
+            eligible.append((engagement, row['idea']))
+        except (ValueError, TypeError, json.JSONDecodeError):
+            continue
+    if len(eligible) < 3:
+        return []
+    return [idea for _, idea in sorted(eligible, reverse=True)[:3]]

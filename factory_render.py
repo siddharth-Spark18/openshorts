@@ -26,16 +26,26 @@ def _validate_speech(path):
         with wave.open(str(path), 'rb') as voice:
             if voice.getsampwidth() != 2 or voice.getcomptype() != 'NONE' or not voice.getnframes():
                 raise ValueError('Unsupported or empty audio')
-            while raw := voice.readframes(65536):
+            rate = voice.getframerate()
+            window = max(1, rate // 4)
+            silent_windows = 0
+            heard = False
+            while raw := voice.readframes(window):
                 samples = array.array('h')
                 samples.frombytes(raw)
                 if sys.byteorder != 'little':
                     samples.byteswap()
                 if any(abs(sample) >= 100 for sample in samples):
-                    return
+                    heard = True
+                    silent_windows = 0
+                else:
+                    silent_windows += 1
+                    if silent_windows >= 20:
+                        raise RenderQualityError('Generated voice contains a long silent gap. Retry the render.')
     except (OSError, EOFError, ValueError, wave.Error) as exc:
         raise RenderQualityError('Generated voice audio is missing or invalid. Retry the render.') from exc
-    raise RenderQualityError('Generated voice audio is silent. Retry the render or check the selected voices.')
+    if not heard:
+        raise RenderQualityError('Generated voice audio is silent. Retry the render or check the selected voices.')
 
 
 def _validate_video(path, ffprobe_command='ffprobe'):
@@ -146,14 +156,18 @@ def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mo
         if blink:
             draw.line((x+eye-7, 439, x+eye+7, 439), fill='#292d34', width=4)
         else:
-            draw.ellipse((x+eye-5, 433, x+eye+5, 447), fill='#292d34')
+            eye_height = 9 if emotion in {'surprised', 'excited'} else 5 if emotion in {'angry', 'frustrated'} else 7
+            draw.ellipse((x+eye-5, 440-eye_height, x+eye+5, 440+eye_height), fill='#292d34')
     draw.arc((x-8, 441, x+8, 466), 10, 150, fill='#a56857', width=2)
     shape = mouth_shape if mouth_shape is not None else (2 if mouth_open else 0)
     if active and shape:
         half_width, height = {1: (12, 5), 2: (13, 15), 3: (7, 16)}.get(shape, (13, 15))
         draw.ellipse((x-half_width, 473, x+half_width, 473+height), fill='#522e32')
     else:
-        draw.arc((x-17, 463, x+17, 485), 10, 170, fill='#663f3a', width=3)
+        if emotion in {'angry', 'frustrated'}:
+            draw.arc((x-17, 473, x+17, 491), 190, 350, fill='#663f3a', width=3)
+        else:
+            draw.arc((x-17, 463, x+17, 488 if emotion in {'happy', 'excited'} else 485), 10, 170, fill='#663f3a', width=3)
     # Collar and small badge anchor the character to their role.
     draw.polygon([(x-25, 524), (x, 547), (x-22, 563), (x-42, 530)], fill='#f6f1e8')
     draw.polygon([(x+25, 524), (x, 547), (x+22, 563), (x+42, 530)], fill='#f6f1e8')
@@ -238,6 +252,30 @@ def _speech_poses(path, frames_per_second=8):
             amplitude = sum(abs(sample) for sample in samples) / max(1, len(samples))
             poses.append(1 if amplitude >= 250 else 0)
     return poses or [0]
+
+
+def _caption_positions(captions, activity):
+    """Advance captions with audible speech and hold them through pauses."""
+    if not activity:
+        return []
+    total = sum(len(caption) for caption in captions)
+    active = sum(bool(value) for value in activity)
+    progress = 0
+    position = 0
+    positions = []
+    for index, speaking in enumerate(activity):
+        if not active:
+            position = index * total / len(activity)
+        elif speaking:
+            position = progress * total / active
+        offset = position
+        caption_index = 0
+        while caption_index < len(captions) - 1 and offset >= len(captions[caption_index]):
+            offset -= len(captions[caption_index])
+            caption_index += 1
+        positions.append(caption_index)
+        progress += bool(speaking)
+    return positions
 
 
 
@@ -326,17 +364,21 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                                 '-w', str(wav)], input=text.encode('utf-8'), check=True, timeout=60, capture_output=True)
             _validate_speech(wav)
             captions = _caption_chunks(text)
+            if ' '.join(' '.join(captions).split()) != ' '.join(text.split()):
+                raise RenderQualityError('The captions could not be matched to the dialogue. Retry the render.')
             poses = _lip_sync_poses(wav, text)
+            activity = _speech_poses(wav)
+            activity = (activity + [0] * len(poses))[:len(poses)]
+            caption_positions = _caption_positions(captions, activity)
+            # A brief closed-mouth beat separates dialogue turns and avoids
+            # abrupt voice cuts. Both streams receive the same added length.
+            poses.append(0)
+            caption_positions.append(len(captions) - 1)
             manifest = temp / f'{idx}-poses.txt'
-            total_weight = sum(len(caption) for caption in captions)
             frame_names = []
             rendered = {}
             for n, mouth in enumerate(poses):
-                position = n * total_weight / len(poses)
-                caption_index = 0
-                while caption_index < len(captions) - 1 and position >= len(captions[caption_index]):
-                    position -= len(captions[caption_index])
-                    caption_index += 1
+                caption_index = caption_positions[n]
                 gesture = bool((n // 8) % 2)
                 blink = n % 23 == 11
                 # Establish the scene before alternating speaker-focused shots.
@@ -354,7 +396,7 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
             subprocess.run([ffmpeg_command, '-v', 'error', '-y', '-f', 'concat', '-safe', '1',
                             '-i', str(manifest), '-i', str(wav), '-r', '12', '-shortest', '-c:v', 'libx264',
                             '-preset', 'ultrafast', '-threads', '1', '-pix_fmt', 'yuv420p',
-                            '-c:a', 'aac', '-af', 'adenorm,loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '24000', '-movflags', '+faststart', str(segment)],
+                            '-c:a', 'aac', '-af', 'adenorm,loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=0.125', '-ar', '24000', '-movflags', '+faststart', str(segment)],
                            check=True, timeout=180, capture_output=True)
             segments.append(segment)
         manifest = temp / 'concat.txt'

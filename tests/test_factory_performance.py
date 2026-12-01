@@ -1,8 +1,11 @@
 import asyncio
+import json
 from uuid import uuid4
 
 import factory_performance
 import jobs_db
+import pytest
+from fastapi import HTTPException
 
 
 def test_youtube_metrics_use_project_connection(monkeypatch, tmp_path):
@@ -50,3 +53,58 @@ def test_performance_keeps_platform_failures_separate(tmp_path, monkeypatch):
     assert by_platform['youtube']['metrics']['views'] == '45'
     assert by_platform['instagram']['metrics'] is None
     assert 'instagram' in result['errors'] and 'youtube' not in result['errors']
+
+
+def test_analytics_is_optional_and_preserves_missing_results(tmp_path, monkeypatch):
+    calls = []
+    class Response:
+        def __init__(self, data): self.data = data
+        def raise_for_status(self): pass
+        def json(self): return self.data
+    class Client:
+        def __init__(self, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def post(self, url, **kwargs): return Response({'access_token': 'access'})
+        async def get(self, url, **kwargs):
+            calls.append(kwargs['params'])
+            return Response({'rows': [[12.5, 19, 54.2, 36]]})
+    monkeypatch.setattr(factory_performance.httpx, 'AsyncClient', Client)
+    monkeypatch.setattr(factory_performance.factory_youtube, 'credentials', lambda: ('client', 'secret'))
+    monkeypatch.setattr(factory_performance.factory_youtube, 'read_connection', lambda *args: {'refresh_token': 'refresh'})
+    assert asyncio.run(factory_performance._youtube_analytics(tmp_path, uuid4(), ['abc'])) == {}
+    monkeypatch.setattr(factory_performance.factory_youtube, 'read_connection', lambda *args: {'refresh_token': 'refresh', 'scopes': [factory_performance.factory_youtube.ANALYTICS_SCOPE]})
+    result = asyncio.run(factory_performance._youtube_analytics(tmp_path, uuid4(), ['abc']))
+    assert result['abc']['average_percentage'] == 54.2
+    assert calls[0]['filters'] == 'video==abc'
+
+
+def test_feedback_requires_three_videos_with_enough_views(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
+    jobs_db.init_db()
+    project = str(uuid4())
+    with jobs_db._conn() as con:
+        con.execute("INSERT INTO factory_channels VALUES (?,?,'workplace_skits',?)", (project, 'Office', '2026-01-01'))
+        for n in range(3):
+            idea = str(uuid4())
+            con.execute("INSERT INTO factory_ideas VALUES (?,?,?,'approved',?,?)", (idea, project, f'Idea {n}', '2026-01-01', '2026-01-01'))
+            con.execute("INSERT INTO factory_publications VALUES (?,1,'youtube','published',?,NULL,?)", (idea, str(n), '2026-01-01'))
+            con.execute("INSERT INTO factory_performance_snapshots VALUES (?,1,'youtube',?,?)", (idea, json.dumps({'views': 100, 'likes': n + 1, 'comments': 0}), jobs_db._utcnow()))
+    assert factory_performance.feedback(project) == ['Idea 2', 'Idea 1', 'Idea 0']
+
+
+def test_retention_requires_ownership_and_analytics_permission(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
+    jobs_db.init_db()
+    project, idea = str(uuid4()), str(uuid4())
+    with jobs_db._conn() as con:
+        con.execute("INSERT INTO factory_channels VALUES (?,?,'workplace_skits',?)", (project, 'Office', '2026-01-01'))
+        con.execute("INSERT INTO factory_ideas VALUES (?,?,?,'approved',?,?)", (idea, project, 'Meeting', '2026-01-01', '2026-01-01'))
+        con.execute("INSERT INTO factory_publications VALUES (?,1,'youtube','published','abc',NULL,?)", (idea, '2026-01-01'))
+    monkeypatch.setattr(factory_performance.factory_youtube, 'read_connection', lambda *args: {})
+    with pytest.raises(HTTPException) as missing_scope:
+        asyncio.run(factory_performance.youtube_retention(tmp_path, project, idea, 1))
+    assert missing_scope.value.status_code == 409
+    with pytest.raises(HTTPException) as wrong_project:
+        asyncio.run(factory_performance.youtube_retention(tmp_path, uuid4(), idea, 1))
+    assert wrong_project.value.status_code == 404

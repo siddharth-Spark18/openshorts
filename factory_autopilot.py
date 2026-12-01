@@ -59,11 +59,29 @@ async def produce_next(app):
         if unfinished:
             idea_id = unfinished['id']
         else:
+            import factory_performance
+            with jobs_db._conn() as con:
+                refresh = con.execute('SELECT attempted_at FROM factory_performance_refresh WHERE channel_id=?', (chosen['id'],)).fetchone()
+            last_refresh = refresh['attempted_at'] if refresh else 0
+            now_ts = datetime.now(timezone.utc).timestamp()
+            if now_ts - last_refresh >= 12 * 3600:
+                with jobs_db._conn() as con:
+                    con.execute('INSERT INTO factory_performance_refresh VALUES (?,?) ON CONFLICT(channel_id) DO UPDATE SET attempted_at=excluded.attempted_at', (chosen['id'], now_ts))
+                try:
+                    await asyncio.wait_for(factory_performance.fetch(app.state.factory_library.root, chosen['id']), timeout=30)
+                except Exception as exc:
+                    print(f'Performance refresh unavailable: {type(exc).__name__}')
+            examples = factory_performance.feedback(chosen['id'])
             with jobs_db._conn() as con:
                 recent = [r['idea'] for r in con.execute(
                     'SELECT idea FROM factory_ideas WHERE channel_id=? ORDER BY created_at DESC LIMIT 50',
                     (chosen['id'],)).fetchall()]
-            ideas = await asyncio.to_thread(factory_story.generate_ideas, chosen['style'], 3, key)
+            style = chosen['style']
+            if examples:
+                style += ('\n\nPreviously published concepts with comparatively high engagement; '
+                          'use only as inspiration for themes, do not repeat them:\n' +
+                          '\n'.join('- ' + example[:400] for example in examples))
+            ideas = await asyncio.to_thread(factory_story.generate_ideas, style, 3, key)
             idea = factory_story.choose_fresh_idea(ideas, recent)
             source = idea + ('\n\nDesired project style: ' + chosen['style'] if chosen['style'] else '')
             for attempt in range(3):
