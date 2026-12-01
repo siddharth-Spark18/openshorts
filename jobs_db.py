@@ -130,6 +130,10 @@ def init_db() -> None:
                     publishing_mode TEXT NOT NULL DEFAULT 'manual',
                     FOREIGN KEY(channel_id) REFERENCES factory_channels(id)
                 );
+                CREATE TABLE IF NOT EXISTS factory_project_schedule (
+                    channel_id TEXT PRIMARY KEY, timezone TEXT NOT NULL, times_json TEXT NOT NULL,
+                    FOREIGN KEY(channel_id) REFERENCES factory_channels(id)
+                );
                 CREATE TABLE IF NOT EXISTS factory_voice_settings (
                     channel_id TEXT PRIMARY KEY, provider TEXT NOT NULL DEFAULT 'offline',
                     voice_one TEXT NOT NULL DEFAULT 'en-US-Neural2-F',

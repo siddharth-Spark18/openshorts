@@ -14,6 +14,7 @@ from pydantic import BaseModel
 import re
 import sqlite3
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import jobs_db
 import httpx
 
@@ -201,6 +202,8 @@ def install(app, password, library):
         style: str = ''
         daily_target: int = 1
         publishing_mode: str = 'manual'
+        schedule_times: list[str] | None = None
+        schedule_timezone: str | None = None
 
     class FactoryVoiceSettings(BaseModel):
         provider: str = 'offline'
@@ -215,6 +218,10 @@ def install(app, password, library):
             for channel in channels:
                 settings = con.execute("SELECT style,daily_target,publishing_mode FROM factory_project_settings WHERE channel_id=?", (channel['id'],)).fetchone()
                 channel['settings'] = dict(settings) if settings else {'style': '', 'daily_target': 1, 'publishing_mode': 'manual'}
+                schedule = con.execute('SELECT timezone,times_json FROM factory_project_schedule WHERE channel_id=?', (channel['id'],)).fetchone()
+                if schedule:
+                    channel['settings']['schedule_times'] = json.loads(schedule['times_json'])
+                    channel['settings']['schedule_timezone'] = schedule['timezone']
                 voice = con.execute('SELECT provider,voice_one,voice_two FROM factory_voice_settings WHERE channel_id=?', (channel['id'],)).fetchone()
                 channel['voice_settings'] = dict(voice) if voice else {'provider': 'offline', 'voice_one': 'en-US-Neural2-F', 'voice_two': 'en-US-Neural2-D'}
                 connection = factory_youtube.read_connection(library.root, channel['id'])
@@ -267,19 +274,42 @@ def install(app, password, library):
         if len(style) > 2000 or not 1 <= body.daily_target <= 20 or body.publishing_mode not in {'manual', 'automatic'}:
             raise HTTPException(400, 'Choose a valid publishing mode, daily target (1–20), and style (up to 2,000 characters).')
         with jobs_db._conn() as con:
+            con.execute('BEGIN IMMEDIATE')
             if not con.execute('SELECT 1 FROM factory_channels WHERE id=?', (str(channel_id),)).fetchone():
                 raise HTTPException(404, 'Project not found.')
+            old_settings = con.execute('SELECT publishing_mode FROM factory_project_settings WHERE channel_id=?', (str(channel_id),)).fetchone()
+            existing = con.execute('SELECT timezone,times_json FROM factory_project_schedule WHERE channel_id=?', (str(channel_id),)).fetchone()
+            times = body.schedule_times if body.schedule_times is not None else (json.loads(existing['times_json']) if existing else [])
+            zone = body.schedule_timezone or (existing['timezone'] if existing else None)
+            if times:
+                if len(times) != body.daily_target or len(set(times)) != len(times) or any(not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', t) for t in times):
+                    raise HTTPException(400, 'Choose one distinct time for each video per day.')
+                try:
+                    ZoneInfo(zone or '')
+                except (ZoneInfoNotFoundError, ValueError):
+                    raise HTTPException(400, 'Choose a valid time zone.')
+                times = sorted(times)
+                changed = not existing or existing['timezone'] != zone or json.loads(existing['times_json']) != times
+                if changed:
+                    from factory_schedule import reschedule_pending
+                    reschedule_pending(con, str(channel_id), times, zone)
+                con.execute('INSERT INTO factory_project_schedule VALUES (?,?,?) ON CONFLICT(channel_id) DO UPDATE SET timezone=excluded.timezone,times_json=excluded.times_json', (str(channel_id), zone, json.dumps(times)))
+            elif body.schedule_times is not None:
+                con.execute('DELETE FROM factory_project_schedule WHERE channel_id=?', (str(channel_id),))
             con.execute('INSERT INTO factory_project_settings (channel_id,style,daily_target,publishing_mode) VALUES (?,?,?,?) '
                         'ON CONFLICT(channel_id) DO UPDATE SET style=excluded.style,daily_target=excluded.daily_target,publishing_mode=excluded.publishing_mode',
                         (str(channel_id), style, body.daily_target, body.publishing_mode))
-            if body.publishing_mode == 'automatic':
+            if body.publishing_mode == 'automatic' and (not old_settings or old_settings['publishing_mode'] != 'automatic'):
                 from factory_schedule import schedule_approved
                 approved = con.execute("SELECT i.id,s.revision FROM factory_ideas i JOIN factory_scripts s ON s.idea_id=i.id "
                     "JOIN factory_review_queue q ON q.idea_id=i.id AND q.revision=s.revision "
                     "WHERE i.channel_id=? AND i.status='approved' AND s.status='approved' AND q.status='approved'", (str(channel_id),)).fetchall()
                 for idea in approved:
                     schedule_approved(con, idea['id'], idea['revision'])
-        return {'style': style, 'daily_target': body.daily_target, 'publishing_mode': body.publishing_mode}
+        result = {'style': style, 'daily_target': body.daily_target, 'publishing_mode': body.publishing_mode}
+        if times:
+            result.update({'schedule_times': times, 'schedule_timezone': zone})
+        return result
 
     @app.post('/api/factory/channels/{channel_id}/production/retry')
     def retry_factory_production(channel_id: UUID):

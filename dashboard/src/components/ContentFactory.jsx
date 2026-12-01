@@ -70,6 +70,21 @@ function ProjectSettings({ channel, busy, save, disconnectAccount, retryProducti
   const [style, setStyle] = useState(channel.settings.style);
   const [dailyTarget, setDailyTarget] = useState(channel.settings.daily_target);
   const [publishingMode, setPublishingMode] = useState(channel.settings.publishing_mode);
+  const [customSchedule, setCustomSchedule] = useState((channel.settings.schedule_times || []).length > 0);
+  const [scheduleTimes, setScheduleTimes] = useState(channel.settings.schedule_times || []);
+  const [scheduleTimezone, setScheduleTimezone] = useState(channel.settings.schedule_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+  const timezones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+  const timezoneOptions = [...new Set([scheduleTimezone, 'UTC', ...timezones])];
+  function changeTarget(value) {
+    setDailyTarget(value);
+    const count = Number(value);
+    if (Number.isInteger(count) && count >= 1 && count <= 20) {
+      setScheduleTimes(previous => Array.from({ length: count }, (_, i) => {
+        const minutes = Math.floor(i * 1440 / count);
+        return previous[i] || `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+      }));
+    }
+  }
   return <div className="space-y-4 border-t border-rule pt-4">
     <div>
       <h3 className="text-ink font-semibold">Connected accounts</h3>
@@ -84,19 +99,30 @@ function ProjectSettings({ channel, busy, save, disconnectAccount, retryProducti
         : channel.connections.instagram.available ? <a className="text-brass underline" href={`/api/factory/channels/${channel.id}/instagram/connect`}>Connect Instagram</a>
           : <p className="text-sm text-muted">Instagram connection needs a Meta app and a professional account.</p>}
     </div>
-    <form className="space-y-3" onSubmit={e => { e.preventDefault(); save(channel.id, { style, daily_target: Number(dailyTarget), publishing_mode: publishingMode }); }}>
+    <form className="space-y-3" onSubmit={e => { e.preventDefault(); save(channel.id, { style, daily_target: Number(dailyTarget), publishing_mode: publishingMode, schedule_times: customSchedule ? scheduleTimes : [], schedule_timezone: customSchedule ? scheduleTimezone : null }); }}>
       <h3 className="text-ink font-semibold">Production settings</h3>
       <label className="block text-sm text-ink" htmlFor={`style-${channel.id}`}>Video style and creative direction</label>
       <textarea id={`style-${channel.id}`} className="input-field w-full" rows={3} maxLength={2000} value={style} onChange={e => setStyle(e.target.value)} placeholder="e.g. Short, funny workplace stories with a surprise ending" />
       <p className="text-sm text-muted">Used when generating workplace skit scripts.</p>
       <label className="block text-sm text-ink" htmlFor={`target-${channel.id}`}>Videos per day</label>
-      <input id={`target-${channel.id}`} className="input-field w-full" type="number" min="1" max="20" required value={dailyTarget} onChange={e => setDailyTarget(e.target.value)} />
+      <input id={`target-${channel.id}`} className="input-field w-full" type="number" min="1" max="20" required value={dailyTarget} onChange={e => changeTarget(e.target.value)} />
+      <div className="rounded-xl border border-rule bg-paper2 p-4 space-y-4">
+        <div><h4 className="text-sm font-semibold text-ink">Publishing times</h4><p className="text-sm text-muted mt-1">Choose when each day's videos should post. The same video is scheduled for both connected platforms.</p></div>
+        <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={customSchedule} onChange={e => { setCustomSchedule(e.target.checked); if (e.target.checked) changeTarget(dailyTarget); }} /> Choose specific times</label>
+        {customSchedule && <>
+          <label className="block text-sm text-ink" htmlFor={`zone-${channel.id}`}>Time zone</label>
+          <select id={`zone-${channel.id}`} className="input-field w-full" value={scheduleTimezone} onChange={e => setScheduleTimezone(e.target.value)}>{timezoneOptions.map(zone => <option value={zone} key={zone}>{zone.replaceAll('_', ' ')}</option>)}</select>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">{scheduleTimes.map((value, index) => <label key={index} className="text-sm text-ink space-y-1"><span className="block">Post {index + 1}</span><input type="time" required aria-label={`Post ${index + 1} time`} className="input-field w-full" value={value} onChange={e => setScheduleTimes(current => current.map((time, i) => i === index ? e.target.value : time))} /></label>)}</div>
+          <p className="text-sm text-muted">Saving changes moves pending posts to the next available times. Posts already published or in progress are not changed.</p>
+          {new Set(scheduleTimes).size !== scheduleTimes.length && <p role="alert" className="text-sm text-danger">Choose a different time for each post.</p>}
+        </>}
+      </div>
       <label className="block text-sm text-ink" htmlFor={`mode-${channel.id}`}>Publishing preference</label>
       <select id={`mode-${channel.id}`} className="input-field w-full" value={publishingMode} onChange={e => setPublishingMode(e.target.value)}>
         <option value="manual">Manual publishing</option><option value="automatic">Automatic publishing</option>
       </select>
-      <p className="text-sm text-muted">Automatic mode creates workplace skits and publishes them to connected accounts without review, spaced according to your daily target. Manual mode lets you review ideas, scripts, and videos.</p>
-      <button className="btn-ghost px-4 py-2" disabled={busy}>Save settings</button>
+      <p className="text-sm text-muted">Automatic mode creates and publishes workplace skits without review. Manual mode lets you review ideas, scripts, and videos.{!customSchedule && ' Existing scheduled posts keep their times; new posts are spaced throughout the day.'}</p>
+      <button className="btn-ghost px-4 py-2" disabled={busy || (customSchedule && (scheduleTimes.length !== Number(dailyTarget) || new Set(scheduleTimes).size !== scheduleTimes.length))}>Save settings</button>
     </form>
     {channel.auto_production.status === 'failed' && <div role="alert" className="text-sm text-danger">
       <p>{channel.auto_production.error || 'Automatic production stopped.'}</p>
