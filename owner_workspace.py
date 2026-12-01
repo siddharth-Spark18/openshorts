@@ -281,6 +281,9 @@ def install(app, password, library):
             existing = con.execute('SELECT timezone,times_json FROM factory_project_schedule WHERE channel_id=?', (str(channel_id),)).fetchone()
             times = body.schedule_times if body.schedule_times is not None else (json.loads(existing['times_json']) if existing else [])
             zone = body.schedule_timezone or (existing['timezone'] if existing else None)
+            # Some slim tzdata distributions omit this long-standing IANA alias.
+            if zone == 'Asia/Calcutta':
+                zone = 'Asia/Kolkata'
             if times:
                 if len(times) != body.daily_target or len(set(times)) != len(times) or any(not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', t) for t in times):
                     raise HTTPException(400, 'Choose one distinct time for each video per day.')

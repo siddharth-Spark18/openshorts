@@ -47,6 +47,7 @@ def test_settings_validate_and_persist_custom_schedule(tmp_path, monkeypatch):
     url = f'/api/factory/channels/{project}/settings'
     body = {'style': '', 'daily_target': 2, 'publishing_mode': 'manual', 'schedule_times': ['09:00', '11:00'], 'schedule_timezone': 'Asia/Kolkata'}
     assert client.put(url, json=body).status_code == 200
+    assert client.put(url, json={**body, 'schedule_timezone': 'Asia/Calcutta'}).json()['schedule_timezone'] == 'Asia/Kolkata'
     assert client.get('/api/factory/channels').json()['channels'][0]['settings']['schedule_times'] == ['09:00', '11:00']
     assert client.put(url, json={**body, 'schedule_times': ['09:00', '09:00']}).status_code == 400
     assert client.put(url, json={**body, 'schedule_timezone': 'Invalid/Zone'}).status_code == 400

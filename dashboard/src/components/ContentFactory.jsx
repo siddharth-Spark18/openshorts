@@ -72,7 +72,10 @@ function ProjectSettings({ channel, busy, save, disconnectAccount, retryProducti
   const [publishingMode, setPublishingMode] = useState(channel.settings.publishing_mode);
   const [customSchedule, setCustomSchedule] = useState((channel.settings.schedule_times || []).length > 0);
   const [scheduleTimes, setScheduleTimes] = useState(channel.settings.schedule_times || []);
-  const [scheduleTimezone, setScheduleTimezone] = useState(channel.settings.schedule_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
+  const [scheduleTimezone, setScheduleTimezone] = useState(() => {
+    const zone = channel.settings.schedule_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    return zone === 'Asia/Calcutta' ? 'Asia/Kolkata' : zone;
+  });
   const timezones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
   const timezoneOptions = [...new Set([scheduleTimezone, 'UTC', ...timezones])];
   function changeTarget(value) {
