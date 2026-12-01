@@ -210,6 +210,14 @@ def install(app, password, library):
         voice_one: str = 'en-US-Neural2-F'
         voice_two: str = 'en-US-Neural2-D'
 
+    @app.get('/api/factory/channels/{channel_id}/performance')
+    async def factory_performance(channel_id: UUID):
+        with jobs_db._conn() as con:
+            if not con.execute('SELECT 1 FROM factory_channels WHERE id=?', (str(channel_id),)).fetchone():
+                raise HTTPException(404, 'Project not found.')
+        import factory_performance as performance
+        return await performance.fetch(library.root, str(channel_id))
+
     @app.get("/api/factory/channels")
     def list_factory_channels():
         with jobs_db._conn() as con:
@@ -510,7 +518,7 @@ def install(app, password, library):
                     status, error = 'completed', None
         except Exception as exc:
             print(f"Skit render failed: {type(exc).__name__}")
-            error = str(exc) if isinstance(exc, factory_tts.SpeechError) else 'Could not render the skit. Check server logs and try again.'
+            error = str(exc) if isinstance(exc, (factory_tts.SpeechError, factory_render.RenderQualityError)) else 'Could not render the skit. Check server logs and try again.'
         finally:
             try:
                 with jobs_db._conn() as con:

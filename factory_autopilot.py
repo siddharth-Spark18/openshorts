@@ -59,10 +59,21 @@ async def produce_next(app):
         if unfinished:
             idea_id = unfinished['id']
         else:
-            ideas = await asyncio.to_thread(factory_story.generate_ideas, chosen['style'], 1, key)
-            source = ideas[0] + ('\n\nDesired project style: ' + chosen['style'] if chosen['style'] else '')
-            script = await asyncio.to_thread(factory_story.generate_script, source, key)
-            factory_render.dialogue_lines(script)
+            with jobs_db._conn() as con:
+                recent = [r['idea'] for r in con.execute(
+                    'SELECT idea FROM factory_ideas WHERE channel_id=? ORDER BY created_at DESC LIMIT 50',
+                    (chosen['id'],)).fetchall()]
+            ideas = await asyncio.to_thread(factory_story.generate_ideas, chosen['style'], 3, key)
+            idea = factory_story.choose_fresh_idea(ideas, recent)
+            source = idea + ('\n\nDesired project style: ' + chosen['style'] if chosen['style'] else '')
+            for attempt in range(3):
+                script = await asyncio.to_thread(factory_story.generate_script, source, key)
+                try:
+                    factory_story.validate_automatic_script(script)
+                    break
+                except ValueError:
+                    if attempt == 2:
+                        raise factory_story.ScriptQualityError('Automatic production could not create a usable script after three attempts.')
             idea_id, now = str(uuid4()), jobs_db._utcnow()
             with jobs_db._conn() as con:
                 con.execute('BEGIN IMMEDIATE')
@@ -70,7 +81,7 @@ async def produce_next(app):
                 if not still_auto:
                     con.execute("UPDATE factory_auto_state SET status='idle',updated_at=? WHERE channel_id=?", (jobs_db._utcnow(), chosen['id']))
                     return False
-                con.execute("INSERT INTO factory_ideas VALUES (?,?,?,'approved',?,?)", (idea_id, chosen['id'], ideas[0], now, now))
+                con.execute("INSERT INTO factory_ideas VALUES (?,?,?,'approved',?,?)", (idea_id, chosen['id'], idea, now, now))
                 con.execute("INSERT INTO factory_scripts VALUES (?,?,'approved',1,?)", (idea_id, script, now))
                 con.execute('INSERT INTO factory_auto_ideas VALUES (?,?,?)', (idea_id, chosen['id'], now))
         with jobs_db._conn() as con:
@@ -85,7 +96,8 @@ async def produce_next(app):
     except Exception as exc:
         from google.genai import errors as genai_errors
         print(f'Automatic production failed: {type(exc).__name__}')
-        message = ('The story service is temporarily unavailable after several attempts. Retry production later.'
+        message = (str(exc) if isinstance(exc, factory_story.ScriptQualityError) else
+                   'The story service is temporarily unavailable after several attempts. Retry production later.'
                    if isinstance(exc, genai_errors.ServerError) else
                    'Automatic production stopped. Check your Gemini key, storage, and server logs, then retry.')
         with jobs_db._conn() as con:

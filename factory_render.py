@@ -16,6 +16,43 @@ MAX_LINES = 16
 MAX_LINE_LENGTH = 150
 
 
+class RenderQualityError(Exception):
+    """A render is incomplete or contains unusable generated speech."""
+
+
+def _validate_speech(path):
+    """Catch silent or malformed speech before encoding a video segment."""
+    try:
+        with wave.open(str(path), 'rb') as voice:
+            if voice.getsampwidth() != 2 or voice.getcomptype() != 'NONE' or not voice.getnframes():
+                raise ValueError('Unsupported or empty audio')
+            while raw := voice.readframes(65536):
+                samples = array.array('h')
+                samples.frombytes(raw)
+                if sys.byteorder != 'little':
+                    samples.byteswap()
+                if any(abs(sample) >= 100 for sample in samples):
+                    return
+    except (OSError, EOFError, ValueError, wave.Error) as exc:
+        raise RenderQualityError('Generated voice audio is missing or invalid. Retry the render.') from exc
+    raise RenderQualityError('Generated voice audio is silent. Retry the render or check the selected voices.')
+
+
+def _validate_video(path, ffprobe_command='ffprobe'):
+    """Require playable portrait video and an audio stream before archiving."""
+    try:
+        result = subprocess.run([ffprobe_command, '-v', 'error', '-show_streams', '-show_format',
+                                 '-of', 'json', str(path)], check=True, timeout=30, capture_output=True, text=True)
+        info = json.loads(result.stdout)
+        video = next(s for s in info['streams'] if s.get('codec_type') == 'video')
+        audio = next(s for s in info['streams'] if s.get('codec_type') == 'audio')
+        duration = float(info['format']['duration'])
+        if int(video['width']) >= int(video['height']) or not 1 <= duration <= 180 or not audio.get('codec_name'):
+            raise ValueError('Missing stream or invalid duration')
+    except (OSError, subprocess.SubprocessError, KeyError, StopIteration, TypeError, ValueError) as exc:
+        raise RenderQualityError('The rendered video is incomplete or missing audio. Retry the render.') from exc
+
+
 def dialogue_lines(script):
     """Extract clearly labelled dialogue; scene directions are not spoken."""
     lines = []
@@ -287,6 +324,7 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
             elif not voice_settings or voice_settings['provider'] != 'kokoro':
                 subprocess.run([speech_command, '-s', '155', '-p', str(40 + (speaker_id % 4) * 12),
                                 '-w', str(wav)], input=text.encode('utf-8'), check=True, timeout=60, capture_output=True)
+            _validate_speech(wav)
             captions = _caption_chunks(text)
             poses = _lip_sync_poses(wav, text)
             manifest = temp / f'{idx}-poses.txt'
@@ -325,4 +363,5 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
         subprocess.run([ffmpeg_command, '-v', 'error', '-y', '-f', 'concat', '-safe', '1',
                         '-i', str(manifest), '-c', 'copy', '-movflags', '+faststart', str(complete)],
                        check=True, timeout=120, capture_output=True)
+        _validate_video(complete)
         complete.replace(output)

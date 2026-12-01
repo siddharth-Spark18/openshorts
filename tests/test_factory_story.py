@@ -5,6 +5,21 @@ import pytest
 import factory_story
 
 
+def test_selects_candidate_less_like_recent_ideas():
+    choices = ['The boss schedules another pointless meeting', 'An intern misreads the lunch menu']
+    assert factory_story.choose_fresh_idea(choices, ['The boss schedules another pointless meeting']) == choices[1]
+
+
+def test_automatic_script_requires_enough_dialogue_and_two_speakers():
+    with pytest.raises(ValueError):
+        factory_story.validate_automatic_script('Boss: Hello.\nWorker: Hello.')
+    factory_story.validate_automatic_script(
+        'Boss: This meeting could have been an email to the team.\n'
+        'Worker: Then why did you book the room all afternoon?\n'
+        'Boss: I need a meeting to write that email.\n'
+        'Worker: I will put that in the meeting notes.')
+
+
 @pytest.mark.parametrize('output', [
     'not json',
     '["Only one idea"]',

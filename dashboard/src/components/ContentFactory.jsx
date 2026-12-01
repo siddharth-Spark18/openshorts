@@ -38,7 +38,29 @@ function factoryRoute() {
 
 function factoryView() {
   const params = new URLSearchParams((window.location.hash.split('?')[1] || ''));
-  return ['settings', 'voices'].includes(params.get('view')) ? params.get('view') : 'drafts';
+  return ['settings', 'voices', 'performance'].includes(params.get('view')) ? params.get('view') : 'drafts';
+}
+
+function Performance({ channelId }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  async function load() {
+    setLoading(true); setError('');
+    try { setData(await apiJson(`/api/factory/channels/${channelId}/performance`)); }
+    catch { setError('Could not load performance. Try again.'); }
+    finally { setLoading(false); }
+  }
+  useEffect(() => { load(); }, [channelId]);
+  const metric = value => value == null ? '—' : Number(value).toLocaleString();
+  return <div className="space-y-5">
+    <div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="font-display text-2xl text-ink">Published performance</h2><p className="text-sm text-muted mt-1">Recent posts published through this project. Metrics are fetched from each platform.</p></div><button type="button" className="btn-ghost px-4 py-2" onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Refresh metrics'}</button></div>
+    {error && <p role="alert" className="text-danger text-sm">{error}</p>}
+    {data && Object.values(data.errors).map(message => <p role="alert" className="text-danger text-sm" key={message}>{message}</p>)}
+    {data && data.publications.length === 0 && <div className="card p-6 text-muted">No published videos found for this project yet.</div>}
+    {data && <div className="space-y-3">{data.publications.map(row => <article className="card p-5" key={`${row.idea_id}-${row.revision}-${row.platform}`}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs uppercase tracking-wide text-muted">{row.platform === 'youtube' ? 'YouTube' : 'Instagram'}</p><h3 className="text-ink font-medium mt-1">{row.idea}</h3></div><time className="text-xs text-muted">{new Date(row.updated_at).toLocaleDateString()}</time></div><dl className="flex flex-wrap gap-8 mt-4 text-sm">{[['Views', row.metrics?.views], ['Likes', row.metrics?.likes], ['Comments', row.metrics?.comments]].map(([label, value]) => <div key={label}><dt className="text-muted">{label}</dt><dd className="text-ink font-semibold mt-1">{metric(value)}</dd></div>)}</dl>{!row.metrics && <p className="text-xs text-muted mt-3">Metrics unavailable for this post.</p>}</article>)}</div>}
+    <p className="text-xs text-muted">A dash means the platform did not provide that metric. Watch time and retention are not included yet.</p>
+  </div>;
 }
 
 function projectUrl(projectId, view = 'drafts') {
@@ -370,7 +392,8 @@ export default function ContentFactory() {
           <div className="flex flex-wrap items-center gap-2 text-xs"><span className={`rounded-full px-3 py-2 ${selected.auto_production.status === 'failed' ? 'bg-danger/10 text-danger' : 'bg-ok/10 text-ok'}`}>{selected.auto_production.status === 'failed' ? 'Needs attention' : ['generating', 'rendering'].includes(selected.auto_production.status) ? 'Production in progress' : 'Project idle'}</span><span className="rounded-full bg-paper2 border border-rule px-3 py-2 text-muted">{connectedCount(selected)} of 2 accounts connected</span></div>
         </div>
       </header>
-      <nav aria-label="Project sections" className="flex gap-1 border-b border-rule overflow-x-auto">{[['drafts', <LayoutGrid size={16}/>, 'Production'], ['settings', <Settings2 size={16}/>, 'Settings & accounts'], ['voices', <Clapperboard size={16}/>, 'Voices']].map(([id, icon, label]) => <button type="button" key={id} onClick={() => openView(id)} aria-current={view === id ? 'page' : undefined} className={`inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-3.5 text-[13px] sm:text-sm whitespace-nowrap border-b-2 transition-colors ${view === id ? 'border-brass text-ink' : 'border-transparent text-muted hover:text-ink'}`}>{icon}{label}</button>)}</nav>
+      <nav aria-label="Project sections" className="flex gap-1 border-b border-rule overflow-x-auto">{[['drafts', <LayoutGrid size={16}/>, 'Production'], ['performance', <ListVideo size={16}/>, 'Performance'], ['settings', <Settings2 size={16}/>, 'Settings & accounts'], ['voices', <Clapperboard size={16}/>, 'Voices']].map(([id, icon, label]) => <button type="button" key={id} onClick={() => openView(id)} aria-current={view === id ? 'page' : undefined} className={`inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-3.5 text-[13px] sm:text-sm whitespace-nowrap border-b-2 transition-colors ${view === id ? 'border-brass text-ink' : 'border-transparent text-muted hover:text-ink'}`}>{icon}{label}</button>)}</nav>
+      {view === 'performance' && <Performance key={selected.id} channelId={selected.id} />}
       {view === 'settings' && <div className="max-w-3xl card p-6 sm:p-8"><ProjectSettings key={selected.id} channel={selected} busy={busy} save={saveSettings} disconnectAccount={disconnectAccount} retryProduction={retryProduction} /></div>}
       {view === 'voices' && <div className="max-w-3xl card p-6 sm:p-8"><VoiceSettings key={selected.id} channel={selected} busy={busy} save={saveVoice} /></div>}
       {view === 'drafts' && <div className="space-y-7">

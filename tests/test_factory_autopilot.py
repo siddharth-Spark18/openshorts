@@ -14,8 +14,8 @@ def test_autopilot_generates_renders_and_queues_one_video(tmp_path, monkeypatch)
     monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
     monkeypatch.setenv('GEMINI_API_KEY', 'key')
     monkeypatch.setattr(factory_autopilot.factory_youtube, 'read_connection', lambda root, channel: {'refresh_token': 'test'})
-    monkeypatch.setattr(factory_story, 'generate_ideas', lambda style, count, key: ['A meeting that refuses to end'])
-    monkeypatch.setattr(factory_story, 'generate_script', lambda idea, key: 'Boss: This meeting is over.\nWorker: Finally.')
+    monkeypatch.setattr(factory_story, 'generate_ideas', lambda style, count, key: ['A meeting that refuses to end', 'A lost lunch in the office', 'An intern learns the rules'])
+    monkeypatch.setattr(factory_story, 'generate_script', lambda idea, key: 'Boss: This meeting could have been an email to the team.\nWorker: Then why did you book the room all afternoon?\nBoss: I need a meeting to write that email.\nWorker: I will put that in the meeting notes.')
     def render(script, output):
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(b'video')
@@ -65,3 +65,25 @@ def test_autopilot_does_not_generate_without_connected_destination(tmp_path, mon
         client.put(f'/api/factory/channels/{project}/settings', json={'style': '', 'daily_target': 1, 'publishing_mode': 'automatic'})
         assert not client.portal.call(factory_autopilot.produce_next, app)
         assert client.get('/api/factory/channels').json()['channels'][0]['ideas'] == []
+
+
+def test_autopilot_does_not_publish_unusable_scripts(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
+    monkeypatch.setenv('GEMINI_API_KEY', 'key')
+    monkeypatch.setattr(factory_autopilot.factory_youtube, 'read_connection', lambda root, channel: {'refresh_token': 'test'})
+    monkeypatch.setattr(factory_story, 'generate_ideas', lambda style, count, key: ['A long meeting', 'A lost lunch', 'A new intern'])
+    calls = []
+    monkeypatch.setattr(factory_story, 'generate_script', lambda idea, key: calls.append(1) or 'Boss: Hello.')
+    jobs_db.init_db()
+    app = FastAPI()
+    install(app, 'password', ClipLibrary(tmp_path / 'library'))
+    with TestClient(app, follow_redirects=False) as client:
+        client.post('/owner/login', data={'password': 'password'})
+        project = client.post('/api/factory/channels', json={'name': 'Office', 'content_type': 'workplace_skits'}).json()['id']
+        client.put(f'/api/factory/channels/{project}/settings', json={'style': '', 'daily_target': 1, 'publishing_mode': 'automatic'})
+        assert not client.portal.call(factory_autopilot.produce_next, app)
+        channel = client.get('/api/factory/channels').json()['channels'][0]
+        assert channel['ideas'] == []
+        assert channel['auto_production']['status'] == 'failed'
+        assert 'usable script' in channel['auto_production']['error']
+        assert len(calls) == 3

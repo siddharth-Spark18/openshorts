@@ -26,6 +26,15 @@ def test_speech_poses_follow_audio_activity(tmp_path):
     assert factory_render._speech_poses(path) == [0, 1]
 
 
+def test_silent_speech_is_rejected(tmp_path):
+    path = tmp_path / 'silent.wav'
+    with wave.open(str(path), 'wb') as output:
+        output.setnchannels(1); output.setsampwidth(2); output.setframerate(8000)
+        output.writeframes(b'\x00\x00' * 8000)
+    with pytest.raises(factory_render.RenderQualityError, match='silent'):
+        factory_render._validate_speech(path)
+
+
 def test_caption_chunks_preserve_words_and_stay_short():
     text = 'The meeting could have been a short email to everyone in the office.'
     chunks = factory_render._caption_chunks(text)
@@ -41,7 +50,7 @@ import sys, wave
 p = sys.argv[sys.argv.index('-w') + 1]
 with wave.open(p, 'wb') as out:
     out.setnchannels(1); out.setsampwidth(2); out.setframerate(16000)
-    out.writeframes(b'\\x00\\x00' * 16000)
+    out.writeframes(b'\\x00\\x20' * 16000)
 ''')
     speech.chmod(0o755)
     output = tmp_path / 'skit.mp4'
