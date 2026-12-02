@@ -6,6 +6,10 @@ import wave
 from pathlib import Path
 
 
+def voice_language(voice):
+    return 'en-gb' if voice.startswith(('bf_', 'bm_')) else 'en-us'
+
+
 def main():
     import numpy as np
     import onnxruntime as ort
@@ -19,7 +23,7 @@ def main():
                                    providers=['CPUExecutionProvider'])
     engine = Kokoro.from_session(session, str(model_dir / 'voices-v1.0.bin'))
     for item in json.load(sys.stdin):
-        audio, rate = engine.create(item['text'], voice=item['voice'], lang='en-us')
+        audio, rate = engine.create(item['text'], voice=item['voice'], lang=voice_language(item['voice']))
         if not len(audio) or not np.isfinite(audio).all():
             raise ValueError('Kokoro returned invalid audio')
         pcm = (np.clip(audio, -1, 1) * 32767).astype('<i2').tobytes()

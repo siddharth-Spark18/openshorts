@@ -14,6 +14,8 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 MAX_LINES = 16
 MAX_LINE_LENGTH = 150
+CAPTION_FONT_SIZE = 46
+CAPTION_TEXT_WIDTH = 440
 
 
 class RenderQualityError(Exception):
@@ -94,6 +96,27 @@ def _font(size):
 
 def _rounded(draw, xy, radius, fill, outline=None, width=1):
     draw.rounded_rectangle(xy, radius=radius, fill=fill, outline=outline, width=width)
+
+
+def _wrap_caption(text, draw, font, max_width=CAPTION_TEXT_WIDTH):
+    """Wrap at a fixed font size, splitting exceptionally long words if needed."""
+    lines, current = [], ''
+    for word in text.split():
+        candidate = (current + ' ' + word).strip()
+        if draw.textlength(candidate, font=font) <= max_width:
+            current = candidate
+            continue
+        if current:
+            lines.append(current)
+            current = ''
+        for char in word:
+            if current and draw.textlength(current + char, font=font) > max_width:
+                lines.append(current)
+                current = ''
+            current += char
+    if current:
+        lines.append(current)
+    return lines or ['']
 
 
 def _draw_office(draw):
@@ -232,14 +255,16 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
         short_title = short_title.rstrip()[:-1] + '…'
     d.text((92, 190), short_title, font=title_font, fill='#ffffff')
     # A compact translucent backing keeps captions readable over the scene.
-    font = _font(46)
-    while d.textlength(text, font=font) > 440 and font.size > 14:
-        font = _font(font.size - 2)
-    width = int(d.textlength(text, font=font))
+    font = _font(CAPTION_FONT_SIZE)
+    lines = _wrap_caption(text, d, font)
     overlay = Image.new('RGBA', image.size, (0, 0, 0, 0))
     box = ImageDraw.Draw(overlay)
-    _rounded(box, (333 - width // 2 - 20, 880, 333 + width // 2 + 20, 949), 15, (12, 19, 28, 205))
-    box.text((333 - width // 2, 888), text, font=font, fill='#ffffff')
+    line_height = 54
+    top = 949 - (len(lines) * line_height + 15)
+    _rounded(box, (93, top, 573, 949), 15, (12, 19, 28, 205))
+    for number, line in enumerate(lines):
+        width = box.textlength(line, font=font)
+        box.text((333 - width / 2, top + 3 + number * line_height), line, font=font, fill='#ffffff')
     image = Image.alpha_composite(image.convert('RGBA'), overlay).convert('RGB')
     # Scale the entire composition, including captions, inside the vertical
     # frame. A softened version of the scene fills the remaining space.
@@ -252,6 +277,13 @@ def _caption_chunks(text, limit=35):
     """Keep captions short enough to read on a vertical screen."""
     chunks, current = [], ''
     for word in text.split():
+        if len(word) > min(limit, 20):
+            if current:
+                chunks.append(current)
+                current = ''
+            fragment = min(limit, 20)
+            chunks.extend(word[i:i + fragment] for i in range(0, len(word), fragment))
+            continue
         candidate = f'{current} {word}'.strip()
         if current and len(candidate) > limit:
             chunks.append(current)
@@ -390,7 +422,7 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                                 '-w', str(wav)], input=text.encode('utf-8'), check=True, timeout=60, capture_output=True)
             _validate_speech(wav)
             captions = _caption_chunks(text)
-            if ' '.join(' '.join(captions).split()) != ' '.join(text.split()):
+            if ''.join(''.join(captions).split()) != ''.join(text.split()):
                 raise RenderQualityError('The captions could not be matched to the dialogue. Retry the render.')
             poses = _lip_sync_poses(wav, text)
             activity = _speech_poses(wav)

@@ -5,7 +5,12 @@ import { apiJson } from '../lib/api';
 const types = { gaming_clips: 'Gaming highlights', workplace_skits: 'Workplace skits' };
 const statuses = { needs_review: 'Needs review', approved: 'Approved', rejected: 'Rejected' };
 const voiceNames = { 'en-US-Neural2-F': 'Voice F', 'en-US-Neural2-D': 'Voice D', 'en-US-Neural2-C': 'Voice C', 'en-US-Neural2-J': 'Voice J' };
-const kokoroVoiceNames = { af_heart: 'Heart', af_bella: 'Bella', am_adam: 'Adam', am_michael: 'Michael' };
+const kokoroVoiceNames = {
+  'American · feminine': { af_alloy: 'Alloy', af_aoede: 'Aoede', af_bella: 'Bella', af_heart: 'Heart', af_jessica: 'Jessica', af_kore: 'Kore', af_nicole: 'Nicole', af_nova: 'Nova', af_river: 'River', af_sarah: 'Sarah', af_sky: 'Sky' },
+  'American · masculine': { am_adam: 'Adam', am_echo: 'Echo', am_eric: 'Eric', am_fenrir: 'Fenrir', am_liam: 'Liam', am_michael: 'Michael', am_onyx: 'Onyx', am_puck: 'Puck', am_santa: 'Santa' },
+  'British · feminine': { bf_alice: 'Alice', bf_emma: 'Emma', bf_isabella: 'Isabella', bf_lily: 'Lily' },
+  'British · masculine': { bm_daniel: 'Daniel', bm_fable: 'Fable', bm_george: 'George', bm_lewis: 'Lewis' },
+};
 
 const stages = [
   { id: 'ideas', label: 'Ideas' },
@@ -93,7 +98,7 @@ function projectUrl(projectId, view = 'drafts') {
   return `#app?${params.toString()}`;
 }
 
-function VoiceSettings({ channel, busy, save }) {
+export function VoiceSettings({ channel, busy, save }) {
   const [provider, setProvider] = useState(channel.voice_settings.provider);
   const [voiceOne, setVoiceOne] = useState(channel.voice_settings.voice_one);
   const [voiceTwo, setVoiceTwo] = useState(channel.voice_settings.voice_two);
@@ -104,7 +109,7 @@ function VoiceSettings({ channel, busy, save }) {
       <option value="offline">Basic offline voices</option><option value="kokoro">Kokoro offline voices</option><option value="google">Google Cloud Neural2</option>
     </select>
     {provider !== 'offline' && <>
-      <div className="grid sm:grid-cols-2 gap-4">{[[voiceOne, setVoiceOne, 'First character'], [voiceTwo, setVoiceTwo, 'Second character']].map(([value, setter, label]) => <label key={label} className="text-sm text-ink space-y-2"><span className="block">{label}</span><select className="input-field w-full" value={value} onChange={e => setter(e.target.value)}>{Object.entries(provider === 'kokoro' ? kokoroVoiceNames : voiceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>)}</div>
+      <div className="grid sm:grid-cols-2 gap-4">{[[voiceOne, setVoiceOne, 'First character'], [voiceTwo, setVoiceTwo, 'Second character']].map(([value, setter, label]) => <label key={label} className="text-sm text-ink space-y-2"><span className="block">{label}</span><select className="input-field w-full" value={value} onChange={e => setter(e.target.value)}>{provider === 'kokoro' ? Object.entries(kokoroVoiceNames).map(([group, voices]) => <optgroup key={group} label={group}>{Object.entries(voices).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>) : Object.entries(voiceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>)}</div>
       <p className="text-sm text-muted">{provider === 'kokoro' ? 'Runs locally on the server using English voices. No speech API key is required.' : 'Requires Google Cloud Text-to-Speech credentials and billing setup. This workspace limits requests to 750,000 characters per UTC month; other Google usage is not included.'}</p>
     </>}
     <button className="btn-ghost px-4 py-2" disabled={busy}>Save voices</button>

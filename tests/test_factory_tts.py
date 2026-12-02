@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from owner_workspace import ClipLibrary, install
 
 import factory_tts
+import factory_kokoro
 import jobs_db
 
 
@@ -70,4 +71,13 @@ def test_kokoro_voices_are_project_scoped_and_validated(tmp_path, monkeypatch):
     voices = {'provider': 'kokoro', 'voice_one': 'af_heart', 'voice_two': 'am_adam'}
     assert client.put(f'/api/factory/channels/{project}/voice', json=voices).status_code == 200
     assert client.get('/api/factory/channels').json()['channels'][0]['voice_settings'] == voices
+    expanded = {'provider': 'kokoro', 'voice_one': 'bf_emma', 'voice_two': 'am_puck'}
+    assert client.put(f'/api/factory/channels/{project}/voice', json=expanded).status_code == 200
+    assert client.get('/api/factory/channels').json()['channels'][0]['voice_settings'] == expanded
     assert client.put(f'/api/factory/channels/{project}/voice', json={**voices, 'voice_one': 'en-US-Neural2-F'}).status_code == 400
+
+
+def test_kokoro_uses_voice_accent_for_phonemization():
+    assert factory_kokoro.voice_language('bf_emma') == 'en-gb'
+    assert factory_kokoro.voice_language('bm_daniel') == 'en-gb'
+    assert factory_kokoro.voice_language('af_heart') == 'en-us'

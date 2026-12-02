@@ -42,6 +42,19 @@ def test_caption_chunks_preserve_words_and_stay_short():
     assert len(chunks) > 1 and all(len(chunk) <= 35 for chunk in chunks)
 
 
+def test_caption_wrap_uses_constant_size_and_preserves_long_words():
+    from PIL import Image, ImageDraw
+    draw = ImageDraw.Draw(Image.new('RGB', (720, 1280)))
+    font = factory_render._font(factory_render.CAPTION_FONT_SIZE)
+    for text in ('Hi!', 'This sentence has several fairly wide words', 'W' * 80):
+        chunks = factory_render._caption_chunks(text)
+        assert ''.join(''.join(chunks).split()) == ''.join(text.split())
+        for chunk in chunks:
+            lines = factory_render._wrap_caption(chunk, draw, font)
+            assert all(draw.textlength(line, font=font) <= factory_render.CAPTION_TEXT_WIDTH for line in lines)
+            assert len(lines) <= 3
+
+
 def test_caption_positions_hold_during_audio_pauses():
     assert factory_render._caption_positions(['hello', 'world'], [1, 0, 0, 1]) == [0, 0, 0, 1]
 
