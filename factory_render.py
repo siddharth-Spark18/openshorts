@@ -111,6 +111,16 @@ def _draw_office(draw):
                 draw.rectangle((wx, wy, wx+7, wy+10), fill='#b9d0ca')
     draw.rectangle((353, 170, 369, 598), fill='#f6f3e9')
     draw.rectangle((49, 372, 671, 382), fill='#f6f3e9')
+    # Give the room depth without implying that either speaker is seated.
+    draw.rectangle((0, 641, 720, 663), fill='#8c9690')
+    draw.line((0, 1040, 720, 1040), fill='#a59889', width=3)
+    draw.line((0, 1170, 720, 1170), fill='#a59889', width=3)
+    _rounded(draw, (20, 666, 125, 799), 8, '#89958d')
+    for y in (696, 731, 766):
+        draw.line((30, y, 115, y), fill='#b9c3b5', width=4)
+    _rounded(draw, (530, 676, 706, 690), 5, '#85776c')
+    _rounded(draw, (552, 622, 638, 676), 6, '#344c57')
+    draw.rectangle((558, 628, 632, 668), fill='#759ba0')
     # A plant gives the office some depth without covering the characters.
     draw.polygon([(610, 733), (653, 733), (646, 786), (617, 786)], fill='#a56d58')
     draw.line((632, 734, 632, 648), fill='#506e5a', width=7)
@@ -121,9 +131,9 @@ def _draw_office(draw):
 def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mouth_shape=None, emotion="neutral"):
     """Draw a repeatable character; expression and gestures change per pose."""
     skins = ('#dca27d', '#ad795f', '#c18d71', '#8c5d4d')
-    shirts = ('#4c6b87', '#b66756', '#717c5c', '#80647c')
+    shirts = ('#4c6b87', '#b66756', '#717c5c', '#80647c', '#527b78', '#a4764d')
     hairs = ('#302e35', '#44332e', '#272d35', '#453531')
-    skin, shirt, hair = skins[identity % 4], shirts[identity % 4], hairs[identity % 4]
+    skin, shirt, hair = skins[identity % 4], shirts[(identity // 4) % len(shirts)], hairs[(identity // 24) % 4]
     # Small shifts in the speaking pose make the silhouette feel less static.
     x = center + (4 if active and gesture else 0)
     # Standing upper body and arms; gestures change while the person speaks.
@@ -133,12 +143,16 @@ def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mo
     _rounded(draw, (x-87, 926, x-8, 958), 12, '#2c343c')
     _rounded(draw, (x+8, 926, x+87, 958), 12, '#2c343c')
     _rounded(draw, (x-98, 520, x+98, 730), 40, shirt)
+    draw.line((x-75, 618, x-75, 699), fill='#344d59', width=3)
+    draw.line((x+75, 618, x+75, 699), fill='#344d59', width=3)
     draw.line((x-68, 564, x-121, 653), fill=shirt, width=39)
     draw.line((x+68, 564, x+121, 628 if gesture else 665), fill=shirt, width=39)
     draw.ellipse((x-132, 639, x-105, 668), fill=skin)
     hy = 613 if gesture else 650
     draw.ellipse((x+107, hy, x+135, hy+31), fill=skin)
     draw.rectangle((x-22, 500, x+22, 545), fill=skin)
+    draw.ellipse((x-85, 407, x-61, 459), fill=skin, outline='#805b50', width=2)
+    draw.ellipse((x+61, 407, x+85, 459), fill=skin, outline='#805b50', width=2)
     draw.ellipse((x-75, 337, x+75, 521), fill=skin, outline='#403c3b', width=4)
     # Hair silhouettes differ, making identity stable when the speaker changes.
     if identity % 2 == 0:
@@ -149,16 +163,26 @@ def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mo
         draw.pieslice((x-83, 319, x+83, 476), 180, 355, fill=hair)
         draw.polygon([(x-75, 376), (x-72, 454), (x-60, 440), (x-53, 378), (x+58, 375),
                       (x+61, 438), (x+77, 455), (x+76, 377)], fill=hair)
-    brow = 7 if emotion in {'angry', 'frustrated'} else -6 if emotion in {'surprised', 'confused'} else 0
+    draw.arc((x-62, 329, x+55, 398), 205, 300, fill='#72635e', width=3)
+    brow = 7 if emotion in {'angry', 'frustrated'} else -6 if emotion in {'surprised', 'confused', 'nervous'} else 0
     draw.line((x-42, 419-brow, x-20, 415+brow), fill=hair, width=4)
     draw.line((x+20, 415+brow, x+42, 419-brow), fill=hair, width=4)
+    if emotion in {'skeptical', 'smug'}:
+        draw.line((x-43, 407, x-20, 411), fill=hair, width=4)
+    if emotion in {'tired', 'awkward'}:
+        draw.arc((x-41, 447, x-19, 461), 5, 150, fill='#9c6f60', width=2)
+        draw.arc((x+19, 447, x+41, 461), 5, 150, fill='#9c6f60', width=2)
     for eye in (-30, 30):
         if blink:
             draw.line((x+eye-7, 439, x+eye+7, 439), fill='#292d34', width=4)
         else:
-            eye_height = 9 if emotion in {'surprised', 'excited'} else 5 if emotion in {'angry', 'frustrated'} else 7
-            draw.ellipse((x+eye-5, 440-eye_height, x+eye+5, 440+eye_height), fill='#292d34')
+            eye_height = 11 if emotion in {'surprised', 'excited', 'nervous'} else 5 if emotion in {'angry', 'frustrated', 'skeptical', 'tired'} else 8
+            draw.ellipse((x+eye-9, 440-eye_height, x+eye+9, 440+eye_height), fill='#fff9ee', outline='#574942', width=2)
+            draw.ellipse((x+eye-3, 436, x+eye+4, 445), fill='#292d34')
+            draw.ellipse((x+eye-1, 437, x+eye+1, 439), fill='#ffffff')
     draw.arc((x-8, 441, x+8, 466), 10, 150, fill='#a56857', width=2)
+    if emotion == 'nervous':
+        draw.ellipse((x+48, 401, x+54, 411), fill='#9fd9e0')
     shape = mouth_shape if mouth_shape is not None else (2 if mouth_open else 0)
     if active and shape:
         half_width, height = {1: (12, 5), 2: (13, 15), 3: (7, 16)}.get(shape, (13, 15))
@@ -172,6 +196,8 @@ def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mo
     draw.polygon([(x-25, 524), (x, 547), (x-22, 563), (x-42, 530)], fill='#f6f1e8')
     draw.polygon([(x+25, 524), (x, 547), (x+22, 563), (x+42, 530)], fill='#f6f1e8')
     _rounded(draw, (x+30, 581, x+57, 598), 3, '#e9dbb8')
+    for y in (568, 609, 650, 691):
+        draw.ellipse((x-2, y, x+2, y+4), fill='#f0e5d5')
 
 
 def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=False, blink=False, cast=None, mouth_shape=None, shot="wide", emotion="neutral"):
@@ -316,7 +342,7 @@ def _line_emotions(script):
             continue
         spoken = re.sub(r'\[[^\]]*\]|\([^)]*\)', '', match.group(2)).strip().strip('"')
         if spoken:
-            direction = re.search(r'[\[(]\s*(angry|frustrated|surprised|confused|happy|excited)\s*[\])]', match.group(2), re.I)
+            direction = re.search(r'[\[(]\s*(angry|frustrated|surprised|confused|happy|excited|skeptical|awkward|tired|smug|nervous)\s*[\])]', match.group(2), re.I)
             emotions.append(direction.group(1).lower() if direction else 'neutral')
     return emotions
 

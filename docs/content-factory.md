@@ -24,7 +24,7 @@ The project Performance tab fetches basic metrics for up to 50 publications reco
 
 Automatic production refreshes performance at most once every 12 hours when it needs a new idea. When at least three YouTube videos have 50 views each, it uses the three ideas with the highest observed (likes + comments) / views as inspiration, alongside the project's own direction; otherwise it proceeds without performance feedback. This small-sample heuristic does not predict virality, and missing analytics do not stop production. Only observations from the last 30 days are used for idea selection.
 
-The renderer holds captions during detected pauses, inserts a short beat between speakers, varies expressions by emotion, and rejects speech containing a very long silent gap. Caption timing uses audio activity and approximate text weighting, not word-level forced alignment; review important videos for timing, pronunciation, and creative quality.
+The renderer holds captions during detected pauses, inserts a short beat between speakers, varies expressions by emotion, and rejects speech containing a very long silent gap. Characters and their office have illustrated detail while each shot stays focused on the person speaking. The script prompt asks for concrete workplace frustrations and distinct character goals; the automatic check rejects repeated substantial dialogue. Caption timing uses audio activity and approximate text weighting, not word-level forced alignment; review important videos for timing, pronunciation, and creative quality. The graphics remain illustrated rather than full character animation. Existing renders must be regenerated to pick up changes.
 
 ## Kokoro offline voices
 

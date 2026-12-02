@@ -20,6 +20,15 @@ def test_automatic_script_requires_enough_dialogue_and_two_speakers():
         'Worker: I will put that in the meeting notes.')
 
 
+def test_automatic_script_rejects_repeated_long_dialogue():
+    with pytest.raises(ValueError, match='repeat'):
+        factory_story.validate_automatic_script(
+            'Boss: We need to discuss this very important deadline today.\n'
+            'Worker: I have already finished all of the work.\n'
+            'Boss: We need to discuss this very important deadline today.\n'
+            'Worker: Then why did you tell me to hurry?')
+
+
 @pytest.mark.parametrize('output', [
     'not json',
     '["Only one idea"]',

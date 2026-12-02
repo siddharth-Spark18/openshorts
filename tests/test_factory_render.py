@@ -135,6 +135,16 @@ def test_emotion_directions_are_not_spoken_and_closeups_differ(tmp_path):
     assert ImageChops.difference(Image.open(wide), Image.open(close)).getbbox()
 
 
+def test_new_emotions_have_distinct_visible_expressions(tmp_path):
+    from PIL import Image, ImageChops
+    script = 'Boss: [skeptical] Are you sure?\nWorker: [nervous] Absolutely.'
+    assert factory_render._line_emotions(script) == ['skeptical', 'nervous']
+    neutral, skeptical = tmp_path / 'neutral.png', tmp_path / 'skeptical.png'
+    factory_render._draw_frame(neutral, 'Office', 'Boss', 'Are you sure?', 0)
+    factory_render._draw_frame(skeptical, 'Office', 'Boss', 'Are you sure?', 0, emotion='skeptical')
+    assert ImageChops.difference(Image.open(neutral), Image.open(skeptical)).getbbox()
+
+
 def test_every_shot_draws_only_the_current_speaker(tmp_path, monkeypatch):
     drawn = []
     original = factory_render._character
