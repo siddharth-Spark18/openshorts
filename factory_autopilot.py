@@ -77,6 +77,9 @@ async def produce_next(app):
                     'SELECT idea FROM factory_ideas WHERE channel_id=? ORDER BY created_at DESC LIMIT 50',
                     (chosen['id'],)).fetchall()]
             style = chosen['style']
+            if recent:
+                style += ('\n\nRecently used concepts to avoid repeating, including similar premises or twists:\n' +
+                          '\n'.join('- ' + idea[:250] for idea in recent[:12]))
             if examples:
                 style += ('\n\nPreviously published concepts with comparatively high engagement; '
                           'use only as inspiration for themes, do not repeat them:\n' +
