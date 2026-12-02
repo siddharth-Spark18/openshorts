@@ -116,3 +116,31 @@ def test_autopilot_uses_performance_as_inspiration(tmp_path, monkeypatch):
         client.put(f'/api/factory/channels/{project}/settings', json={'style': 'Dry humor', 'daily_target': 1, 'publishing_mode': 'automatic'})
         assert client.portal.call(factory_autopilot.produce_next, app)
         assert 'Dry humor' in styles[0] and 'manager schedules' in styles[0]
+
+
+def test_mystery_autopilot_uses_mystery_prompts_and_renderer(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
+    monkeypatch.setenv('GEMINI_API_KEY', 'key')
+    monkeypatch.setattr(factory_autopilot.factory_youtube, 'read_connection', lambda root, channel: {'refresh_token': 'test'})
+    seen = []
+    monkeypatch.setattr(factory_story, 'generate_ideas', lambda style, count, key, **kw: seen.append(('ideas', kw)) or ['A locked room mystery', 'The silent phone call', 'The midnight train'])
+    monkeypatch.setattr(factory_story, 'generate_script', lambda idea, key, **kw: seen.append(('script', kw)) or 'A: Someone left the door unlocked last night.\nB: But the only key was in my pocket.\nA: The window was open when we arrived.\nB: Then that is how they got inside.')
+    def render(script, output, **kw):
+        seen.append(('render', kw))
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b'video')
+    monkeypatch.setattr(factory_render, 'render', render)
+    jobs_db.init_db()
+    app = FastAPI()
+    install(app, 'password', ClipLibrary(tmp_path / 'library'))
+    with TestClient(app, follow_redirects=False) as client:
+        client.post('/owner/login', data={'password': 'password'})
+        project = client.post('/api/factory/channels', json={'name': 'Mystery', 'content_type': 'mystery_stories'}).json()['id']
+        client.put(f'/api/factory/channels/{project}/settings', json={'style': 'fiction', 'daily_target': 1, 'publishing_mode': 'automatic'})
+        assert client.portal.call(factory_autopilot.produce_next, app)
+        for _ in range(100):
+            if any(kind == 'render' for kind, _ in seen):
+                break
+            time.sleep(.02)
+        assert [kind for kind, _ in seen] == ['ideas', 'script', 'render']
+        assert all(options['content_type'] == 'mystery_stories' for _, options in seen)

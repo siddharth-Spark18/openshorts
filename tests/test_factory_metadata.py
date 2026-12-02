@@ -37,3 +37,11 @@ def test_model_output_is_used_and_invalid_output_falls_back(monkeypatch):
     Result.text = '{"title":"x", "description":"https://example.com"}'
     result = factory_metadata.generate('idea', 'Title: A meeting\nBoss: Hello.', 'youtube')
     assert result['title'] == 'A meeting #Shorts'
+
+
+def test_mystery_fallback_is_fiction_and_not_office(monkeypatch):
+    monkeypatch.setattr(factory_metadata.jobs_db, 'get_setting', lambda key: None)
+    monkeypatch.delenv('GEMINI_API_KEY', raising=False)
+    result = factory_metadata.generate('A mystery', 'Title: The Locked Room\nA: Hello.', 'youtube', content_type='mystery_stories')
+    assert 'fictional' in result['description']
+    assert 'Office' not in result['description']

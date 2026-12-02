@@ -124,8 +124,8 @@ def install(app, library):
     async def publish(idea_id: UUID, expected_revision: int | None = None):
         with jobs_db._conn() as con:
             con.execute('BEGIN IMMEDIATE')
-            row = con.execute("SELECT i.channel_id,i.idea,s.script,s.revision FROM factory_ideas i "
-                "JOIN factory_scripts s ON s.idea_id=i.id JOIN factory_renders r ON r.idea_id=i.id AND r.revision=s.revision "
+            row = con.execute("SELECT i.channel_id,i.idea,s.script,s.revision,c.content_type FROM factory_ideas i "
+                "JOIN factory_channels c ON c.id=i.channel_id JOIN factory_scripts s ON s.idea_id=i.id JOIN factory_renders r ON r.idea_id=i.id AND r.revision=s.revision "
                 "JOIN factory_review_queue q ON q.idea_id=i.id AND q.revision=s.revision "
                 "WHERE i.id=? AND i.status='approved' AND s.status='approved' AND q.status='approved'", (str(idea_id),)).fetchone()
             if not row:
@@ -153,7 +153,7 @@ def install(app, library):
         upload_started = False
         try:
             import factory_metadata
-            metadata = await asyncio.to_thread(factory_metadata.generate, row['idea'], row['script'], 'youtube')
+            metadata = await asyncio.to_thread(factory_metadata.generate, row['idea'], row['script'], 'youtube', **({'content_type': 'mystery_stories'} if row['content_type'] == 'mystery_stories' else {}))
             client_id, client_secret = credentials()
             if not client_id or not client_secret:
                 raise ValueError('YouTube credentials are not configured')

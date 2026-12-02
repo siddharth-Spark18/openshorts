@@ -272,7 +272,7 @@ def install(app, password, library):
     def create_factory_channel(body: FactoryChannel):
         name = body.name.strip()
         style = body.style.strip()
-        if not name or len(name) > 100 or body.content_type not in {"gaming_clips", "workplace_skits"} or len(style) > 2000:
+        if not name or len(name) > 100 or body.content_type not in {"gaming_clips", "workplace_skits", "mystery_stories"} or len(style) > 2000:
             raise HTTPException(400, "Enter a valid name, content type, and creative direction (up to 2,000 characters).")
         row = {"id": str(uuid4()), "name": name, "content_type": body.content_type,
                "created_at": jobs_db._utcnow()}
@@ -375,13 +375,13 @@ def install(app, password, library):
                                   "LEFT JOIN factory_project_settings p ON p.channel_id=c.id WHERE c.id=?", (str(channel_id),)).fetchone()
         if not channel:
             raise HTTPException(404, 'Project not found.')
-        if channel['content_type'] != 'workplace_skits':
-            raise HTTPException(400, 'Idea generation is currently available for workplace skits.')
+        if channel['content_type'] not in {'workplace_skits', 'mystery_stories'}:
+            raise HTTPException(400, 'Idea generation is available for animated stories.')
         api_key = jobs_db.get_setting('gemini_key') or os.environ.get('GEMINI_API_KEY')
         if not api_key:
             raise HTTPException(400, 'Add a Gemini API key in Settings first.')
         try:
-            ideas = await asyncio.to_thread(factory_story.generate_ideas, channel['style'], body.count, api_key)
+            ideas = await asyncio.to_thread(factory_story.generate_ideas, channel['style'], body.count, api_key, **({'content_type': 'mystery_stories'} if channel['content_type'] == 'mystery_stories' else {}))
         except Exception as exc:
             print(f'Idea generation failed: {type(exc).__name__}')
             raise HTTPException(502, 'Could not generate ideas. Check your Gemini connection and try again.') from exc
@@ -430,8 +430,8 @@ def install(app, password, library):
             previous = con.execute("SELECT revision FROM factory_scripts WHERE idea_id=?", (str(idea_id),)).fetchone()
         if not idea:
             raise HTTPException(404, "Idea not found.")
-        if idea["content_type"] != "workplace_skits" or idea["status"] != "approved":
-            raise HTTPException(400, "Approve a workplace skit idea before generating its script.")
+        if idea["content_type"] not in {"workplace_skits", "mystery_stories"} or idea["status"] != "approved":
+            raise HTTPException(400, "Approve an animated story idea before generating its script.")
         api_key = jobs_db.get_setting("gemini_key") or os.environ.get("GEMINI_API_KEY")
         if not api_key:
             raise HTTPException(400, "Add a Gemini API key in Settings first.")
@@ -440,7 +440,7 @@ def install(app, password, library):
             prompt_idea = idea['idea']
             if idea['style']:
                 prompt_idea += '\n\nDesired project style: ' + idea['style']
-            script = await asyncio.to_thread(factory_story.generate_script, prompt_idea, api_key)
+            script = await asyncio.to_thread(factory_story.generate_script, prompt_idea, api_key, **({'content_type': 'mystery_stories'} if idea['content_type'] == 'mystery_stories' else {}))
         except Exception as exc:
             print(f"Script generation failed: {type(exc).__name__}")
             raise HTTPException(502, "Could not generate the script. Check your Gemini connection and try again.") from exc
@@ -488,15 +488,15 @@ def install(app, password, library):
             con.execute("UPDATE factory_publish_queue SET status='cancelled',updated_at=? WHERE idea_id=? AND status='pending'", (jobs_db._utcnow(), str(idea_id)))
         return {"status": body.status, "revision": body.revision + 1}
 
-    async def _run_factory_skit(idea_id, revision, script, output, voice_settings):
+    async def _run_factory_skit(idea_id, revision, script, output, voice_settings, content_type):
         import factory_render
         import factory_tts
         status, error = 'failed', 'Rendering was interrupted. Try again.'
         try:
+            options = {'content_type': 'mystery_stories'} if content_type == 'mystery_stories' else {}
             if voice_settings and voice_settings['provider'] in {'google', 'kokoro'}:
-                await asyncio.to_thread(factory_render.render, script, output, voice_settings=voice_settings)
-            else:
-                await asyncio.to_thread(factory_render.render, script, output)
+                options['voice_settings'] = voice_settings
+            await asyncio.to_thread(factory_render.render, script, output, **options)
             with jobs_db._conn() as con:
                 con.execute("BEGIN IMMEDIATE")
                 current = con.execute("SELECT s.revision FROM factory_scripts s JOIN factory_ideas i ON i.id=s.idea_id "
@@ -507,7 +507,7 @@ def install(app, password, library):
                 else:
                     archive_id = str(uuid5(NAMESPACE_URL, f"openshorts:factory:{idea_id}:{revision}"))
                     library.archive(archive_id, {"status": "completed", "output_dir": output.parent,
-                        "result": {"clips": [{"title": "Workplace skit", "video_url": f"/videos/{archive_id}/{output.name}"}]}})
+                        "result": {"clips": [{"title": "Mystery story" if content_type == "mystery_stories" else "Workplace skit", "video_url": f"/videos/{archive_id}/{output.name}"}]}})
                     if not (library.root / archive_id / 'index.json').is_file():
                         raise RuntimeError("Could not save skit to the clip library")
                     con.execute("INSERT INTO factory_renders VALUES (?,?,?) ON CONFLICT(idea_id) DO UPDATE SET "
@@ -551,8 +551,8 @@ def install(app, password, library):
             with jobs_db._conn() as con:
                 con.execute('BEGIN IMMEDIATE')
                 ensure_not_publishing(con, idea_id)
-                row = con.execute("SELECT s.script,s.revision FROM factory_scripts s "
-                                  "JOIN factory_ideas i ON i.id=s.idea_id "
+                row = con.execute("SELECT s.script,s.revision,c.content_type FROM factory_scripts s "
+                                  "JOIN factory_ideas i ON i.id=s.idea_id JOIN factory_channels c ON c.id=i.channel_id "
                                   "WHERE s.idea_id=? AND s.status='approved' AND i.status='approved'", (str(idea_id),)).fetchone()
                 voice = con.execute('SELECT v.provider,v.voice_one,v.voice_two FROM factory_voice_settings v '
                                     'JOIN factory_ideas i ON i.channel_id=v.channel_id WHERE i.id=?', (str(idea_id),)).fetchone()
@@ -580,7 +580,7 @@ def install(app, password, library):
                             (jobs_db._utcnow(), str(idea_id)))
             app.state.factory_render_active = True
             output = library.root / 'factory' / str(idea_id) / f'{row["revision"]}.mp4'
-            asyncio.create_task(_run_factory_skit(str(idea_id), row['revision'], row['script'], output, dict(voice) if voice else None))
+            asyncio.create_task(_run_factory_skit(str(idea_id), row['revision'], row['script'], output, dict(voice) if voice else None, row['content_type']))
             return {"status": "processing"}
 
     app.state.factory_render_skit = render_factory_skit

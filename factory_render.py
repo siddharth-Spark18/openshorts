@@ -119,6 +119,22 @@ def _wrap_caption(text, draw, font, max_width=CAPTION_TEXT_WIDTH):
     return lines or ['']
 
 
+def _draw_mystery(draw):
+    """An original, low-key illustrated interior for fictional mysteries."""
+    draw.rectangle((0, 0, 720, 1280), fill='#182638')
+    draw.rectangle((0, 660, 720, 1280), fill='#252c3b')
+    draw.rectangle((37, 164, 260, 570), fill='#6d7781')
+    draw.rectangle((49, 176, 248, 558), fill='#172437')
+    draw.ellipse((150, 218, 216, 284), fill='#e2d4a4')
+    draw.rectangle((141, 176, 151, 558), fill='#6d7781')
+    draw.rectangle((49, 359, 248, 369), fill='#6d7781')
+    draw.rectangle((492, 171, 680, 665), fill='#354254')
+    draw.rectangle((510, 192, 662, 665), fill='#202c3c')
+    draw.ellipse((626, 443, 638, 455), fill='#d4ba7c')
+    draw.line((0, 660, 720, 660), fill='#6a7176', width=8)
+    draw.line((0, 1080, 720, 1080), fill='#394050', width=3)
+
+
 def _draw_office(draw):
     """A reusable scene drawn with simple vector primitives, not external assets."""
     draw.rectangle((0, 0, 720, 1280), fill='#d7d8d2')
@@ -223,10 +239,10 @@ def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mo
         draw.ellipse((x-2, y, x+2, y+4), fill='#f0e5d5')
 
 
-def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=False, blink=False, cast=None, mouth_shape=None, shot="wide", emotion="neutral"):
+def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=False, blink=False, cast=None, mouth_shape=None, shot="wide", emotion="neutral", content_type="workplace_skits"):
     image = Image.new('RGB', (720, 1280))
     d = ImageDraw.Draw(image)
-    _draw_office(d)
+    (_draw_mystery if content_type == 'mystery_stories' else _draw_office)(d)
     # Show only the character whose dialogue is being heard. Avoid inventing
     # seated locations or showing a listener speaking during reaction cuts.
     center = 360
@@ -246,7 +262,7 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
     d = ImageDraw.Draw(image)
     # Reserve the top, bottom and right edge for platform interface overlays.
     _rounded(d, (72, 150, 594, 239), 14, '#233343')
-    d.text((92, 164), 'OFFICE  /  SHORT STORIES', font=_font(18), fill='#e6bb77')
+    d.text((92, 164), 'MYSTERY  /  FICTION' if content_type == 'mystery_stories' else 'OFFICE  /  SHORT STORIES', font=_font(18), fill='#e6bb77')
     title_font = _font(29)
     short_title = title.strip()
     while short_title and d.textlength(short_title, font=title_font) > 475:
@@ -378,7 +394,7 @@ def _line_emotions(script):
             emotions.append(direction.group(1).lower() if direction else 'neutral')
     return emotions
 
-def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='ffmpeg', voice_settings=None):
+def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='ffmpeg', voice_settings=None, content_type='workplace_skits'):
     lines = dialogue_lines(script)
     emotions = _line_emotions(script)
     title_match = re.search(r'^\s*Title:\s*(.+)$', script, re.IGNORECASE | re.MULTILINE)
@@ -446,7 +462,7 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                     frame = temp / f'{idx}-frame-{len(rendered)}.png'
                     _draw_frame(frame, title, speaker, captions[caption_index], speaker_id,
                                 mouth_shape=mouth, gesture=gesture, blink=blink, cast=cast,
-                                shot=shot, emotion=emotions[idx])
+                                shot=shot, emotion=emotions[idx], content_type=content_type)
                     rendered[key] = frame.name
                 frame_names.append(rendered[key])
             manifest.write_text(''.join(f"file '{name}'\nduration 0.125\n" for name in frame_names) +
