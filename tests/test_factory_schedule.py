@@ -96,6 +96,36 @@ def test_custom_times_do_not_enforce_even_spacing(tmp_path, monkeypatch):
     assert calls == [current]
 
 
+def test_one_time_override_allows_only_selected_video_on_selected_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
+    monkeypatch.setattr(factory_schedule, 'now_utc', lambda: datetime(2026, 12, 3, 14, 0, tzinfo=timezone.utc))
+    jobs_db.init_db()
+    project, previous, current = str(uuid4()), str(uuid4()), str(uuid4())
+    with jobs_db._conn() as con:
+        con.execute('insert into factory_channels values (?,?,?,?)', (project, 'Mysteries', 'mystery_stories', 'now'))
+        con.execute('insert into factory_project_settings values (?,?,?,?)', (project, '', 1, 'automatic'))
+        con.execute('insert into factory_project_schedule values (?,?,?)', (project, 'Asia/Kolkata', '["19:30"]'))
+        for idea in (previous, current):
+            con.execute("insert into factory_ideas values (?,?,?,'approved','now','now')", (idea, project, 'Mystery'))
+            con.execute("insert into factory_scripts values (?,?,'approved',1,'now')", (idea, 'A: Hello.'))
+            con.execute("insert into factory_review_queue values (?,1,'approved','now')", (idea,))
+        con.execute("insert into factory_publications values (?,1,'youtube','published','existing',NULL,?)", (previous, '2026-12-03T07:00:00+00:00'))
+        con.execute("insert into factory_publish_queue values (?,1,?,'youtube',?,'pending',NULL,'now')", (current, project, '2026-12-03T14:00:00+00:00'))
+    factory_youtube.write_connection(tmp_path, project, {'refresh_token': 'token'})
+    calls = []
+    async def publish(idea_id, revision): calls.append(str(idea_id))
+    app = SimpleNamespace(state=SimpleNamespace(factory_youtube_publish=publish))
+    library = SimpleNamespace(root=tmp_path)
+    assert not asyncio.run(factory_schedule.process_next(app, library))
+    with jobs_db._conn() as con:
+        con.execute("insert into factory_publish_once_overrides values (?,1,'youtube','2026-12-04')", (current,))
+    assert not asyncio.run(factory_schedule.process_next(app, library))
+    with jobs_db._conn() as con:
+        con.execute("update factory_publish_once_overrides set local_date='2026-12-03' where idea_id=?", (current,))
+    assert asyncio.run(factory_schedule.process_next(app, library))
+    assert calls == [current]
+
+
 def test_queue_persists_spaced_slots_and_only_publishes_approved(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
     jobs_db.init_db()

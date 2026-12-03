@@ -181,6 +181,12 @@ def init_db() -> None:
                     PRIMARY KEY(idea_id,revision,platform)
                 );
 
+                CREATE TABLE IF NOT EXISTS factory_publish_once_overrides (
+                    idea_id TEXT NOT NULL, revision INTEGER NOT NULL, platform TEXT NOT NULL,
+                    local_date TEXT NOT NULL,
+                    PRIMARY KEY(idea_id, revision, platform)
+                );
+
                 CREATE TABLE IF NOT EXISTS factory_media_grants (
                     token_hash TEXT PRIMARY KEY, idea_id TEXT NOT NULL, revision INTEGER NOT NULL,
                     expires_at REAL NOT NULL

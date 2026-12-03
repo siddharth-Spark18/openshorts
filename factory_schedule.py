@@ -105,7 +105,10 @@ async def process_next(app, library):
                 today = now_utc().astimezone(zone).date()
                 published = con.execute("select p.updated_at from factory_publications p join factory_ideas i on i.id=p.idea_id where i.channel_id=? and p.platform=? and p.status='published'", (row['channel_id'], row['platform'])).fetchall()
                 if sum(datetime.fromisoformat(p['updated_at']).astimezone(zone).date() == today for p in published) >= row['daily_target']:
-                    continue
+                    override = con.execute("SELECT 1 FROM factory_publish_once_overrides WHERE idea_id=? AND revision=? AND platform=? AND local_date=?",
+                                           (row['idea_id'], row['revision'], row['platform'], today.isoformat())).fetchone()
+                    if not override:
+                        continue
             chosen = row
             break
         if not chosen:
