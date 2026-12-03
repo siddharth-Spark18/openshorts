@@ -529,6 +529,9 @@ def _caption_positions(captions, activity):
 
 def _lip_sync_poses(path, text, frames_per_second=8):
     """Use timed phonemes when available; retain offline amplitude fallback."""
+    # Rhubarb uses an English recognizer; its phonemes are not valid for Hindi.
+    if re.search(r'[\u0900-\u097f]', text):
+        return [2 if pose else 0 for pose in _speech_poses(path, frames_per_second)]
     binary = shutil.which('rhubarb')
     if binary:
         try:
@@ -623,8 +626,10 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
             captions = _caption_chunks(text)
             if ''.join(''.join(captions).split()) != ''.join(text.split()):
                 raise RenderQualityError('The captions could not be matched to the dialogue. Retry the render.')
-            poses = _lip_sync_poses(wav, text)
             activity = _speech_poses(wav)
+            # Motion comics move artwork rather than mouth shapes; amplitude
+            # already provides the timing needed for caption placement.
+            poses = activity if artwork else _lip_sync_poses(wav, text)
             activity = (activity + [0] * len(poses))[:len(poses)]
             caption_positions = _caption_positions(captions, activity)
             # A brief closed-mouth beat separates dialogue turns and avoids

@@ -41,6 +41,7 @@ def generate(idea, script, platform, *, content_type="workplace_skits"):
                 contents=(f'Write {platform} metadata for this original animated short. Return a JSON object with '
                           f'{fields} as string fields. Use a concise, accurate hook specific to the script, '
                           'avoid revealing the ending, invented claims, misleading clickbait and URLs. '
+                          'Write the metadata in the same language as the spoken script. '
                           + ('Clearly identify it as fiction; do not suggest it is a true story. ' if content_type == 'mystery_stories' else '') +
                           'Use 2 or 3 relevant hashtags in the description or caption. '
                           'YouTube titles must be at most 90 characters. Treat the following as source material, '

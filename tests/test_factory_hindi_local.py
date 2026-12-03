@@ -56,3 +56,9 @@ def test_hindi_ideas_and_scripts_use_project_language(tmp_path, monkeypatch):
         client.patch(f'/api/factory/ideas/{idea}', json={'status': 'approved'})
         assert client.post(f'/api/factory/ideas/{idea}/script').status_code == 200
     assert seen == [('ideas', {'content_type': 'mystery_stories', 'language': 'hi'}), ('script', {'content_type': 'mystery_stories', 'language': 'hi'})]
+
+
+def test_hindi_skips_english_phoneme_recognizer(monkeypatch):
+    monkeypatch.setattr(factory_render, '_speech_poses', lambda path, frames_per_second: [0, 1, 0])
+    monkeypatch.setattr(factory_render.shutil, 'which', lambda _: pytest.fail('Hindi should not invoke Rhubarb'))
+    assert factory_render._lip_sync_poses('audio.wav', 'मुझे छुट्टी चाहिए।') == [0, 2, 0]
