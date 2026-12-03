@@ -37,7 +37,7 @@ def generate(idea, script, platform, *, content_type="workplace_skits"):
         client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=30000))
         try:
             fields = ('title and description' if platform == 'youtube' else 'caption')
-            result = _generate_with_retry(client, model=os.getenv('GEMINI_MODEL', 'gemini-3.1-flash-lite'),
+            result = _generate_with_retry(client, model=os.getenv('FACTORY_GEMINI_MODEL') or os.getenv('GEMINI_MODEL') or 'gemini-3.5-flash-lite',
                 contents=(f'Write {platform} metadata for this original animated short. Return a JSON object with '
                           f'{fields} as string fields. Use a concise, accurate hook specific to the script, '
                           'avoid revealing the ending, invented claims, misleading clickbait and URLs. '
