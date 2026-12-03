@@ -57,6 +57,7 @@ def test_comic_art_generates_speakers_and_story_cutaway(tmp_path, monkeypatch):
 
 def test_cloudflare_quota_does_not_fall_back(tmp_path, monkeypatch):
     import httpx
+    monkeypatch.setattr(factory_render.time, 'sleep', lambda _: None)
     original = httpx.Client
     monkeypatch.setattr(httpx, 'Client', lambda **kwargs: original(transport=httpx.MockTransport(lambda req: httpx.Response(429)), **kwargs))
     with pytest.raises(factory_render.RenderQualityError, match='quota or rate limit'):
@@ -94,3 +95,23 @@ def test_artwork_tracks_assigned_voice_and_changes_cache_when_voices_swap():
     assert factory_render._voice_presentation(settings, 2) == 'woman'
     assert factory_render._artwork_folder('A: Hello', settings) != factory_render._artwork_folder('A: Hello', swapped)
     assert factory_render._voice_presentation(None, 0) == 'person'
+
+
+def test_cloudflare_transient_rate_limit_is_retried(tmp_path, monkeypatch):
+    import base64
+    import httpx
+    data = io.BytesIO()
+    Image.new('RGB', (100, 200), 'navy').save(data, format='PNG')
+    calls = []
+    def handle(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={'Retry-After': '3'})
+        return httpx.Response(200, json={'success': True, 'result': {'image': base64.b64encode(data.getvalue()).decode()}})
+    delays = []
+    monkeypatch.setattr(factory_render.time, 'sleep', delays.append)
+    original = httpx.Client
+    monkeypatch.setattr(httpx, 'Client', lambda **kwargs: original(transport=httpx.MockTransport(handle), **kwargs))
+    result = factory_render._generate_comic_art('A phone rings', [('Leo', 0)], {'account_id': 'a' * 32, 'api_token': 'fake'}, tmp_path)
+    assert set(result) == {'leo', '__cutaway__'}
+    assert len(calls) == 3 and delays == [3]

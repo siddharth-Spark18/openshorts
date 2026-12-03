@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import wave
 from pathlib import Path
 
@@ -305,7 +306,15 @@ def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None)
                           + f"Setting elements: {setting}. "
                           + "A single full-bleed image, no text, no letters, no numbers, no subtitles, no logos, no borders.")[:2048]
                 try:
-                    response = http.post(endpoint, headers={'Authorization': 'Bearer ' + token}, json={'prompt': prompt, 'steps': 4})
+                    for attempt in range(5):
+                        response = http.post(endpoint, headers={'Authorization': 'Bearer ' + token}, json={'prompt': prompt, 'steps': 4})
+                        if response.status_code != 429 or attempt == 4:
+                            break
+                        # Workers AI can briefly rate-limit consecutive image requests.
+                        # Honor a numeric Retry-After while keeping failures bounded.
+                        retry_after = response.headers.get('Retry-After', '')
+                        delay = min(30, max(2 ** (attempt + 1), int(retry_after))) if retry_after.isdigit() else 2 ** (attempt + 1)
+                        time.sleep(delay)
                     if response.status_code == 429:
                         raise RenderQualityError('Cloudflare image quota or rate limit reached. Wait for the allowance to reset, then retry.')
                     if response.status_code in (401, 403):
