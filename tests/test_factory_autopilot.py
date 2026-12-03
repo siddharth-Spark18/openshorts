@@ -144,3 +144,33 @@ def test_mystery_autopilot_uses_mystery_prompts_and_renderer(tmp_path, monkeypat
             time.sleep(.02)
         assert [kind for kind, _ in seen] == ['ideas', 'script', 'render']
         assert all(options['content_type'] == 'mystery_stories' for _, options in seen)
+
+
+def test_mystery_autopilot_passes_selected_visual_style(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setenv('CLOUDFLARE_ACCOUNT_ID', 'a' * 32)
+    monkeypatch.setenv('CLOUDFLARE_WORKERS_AI_TOKEN', 'cf-key')
+    monkeypatch.setattr(factory_autopilot.factory_youtube, 'read_connection', lambda root, channel: {'refresh_token': 'test'})
+    monkeypatch.setattr(factory_story, 'generate_ideas', lambda *args, **kwargs: ['A locked room mystery'])
+    monkeypatch.setattr(factory_story, 'generate_script', lambda *args, **kwargs: 'A: Someone left the door unlocked last night.\nB: But the only key was in my pocket.\nA: The window was open when we arrived.\nB: Then that is how they got inside.')
+    seen = []
+    def render(script, output, **options):
+        seen.append(options)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b'video')
+    monkeypatch.setattr(factory_render, 'render', render)
+    jobs_db.init_db()
+    app = FastAPI()
+    install(app, 'password', ClipLibrary(tmp_path / 'library'))
+    with TestClient(app, follow_redirects=False) as client:
+        client.post('/owner/login', data={'password': 'password'})
+        project = client.post('/api/factory/channels', json={'name': 'Mystery', 'content_type': 'mystery_stories', 'visual_style': 'motion_comic'}).json()['id']
+        client.put(f'/api/factory/channels/{project}/settings', json={'daily_target': 1, 'publishing_mode': 'automatic'})
+        assert client.portal.call(factory_autopilot.produce_next, app)
+        for _ in range(100):
+            if seen:
+                break
+            time.sleep(.02)
+        assert seen and seen[0]['visual_style'] == 'motion_comic'
+        assert seen[0]['image_credentials'] == {'account_id': 'a' * 32, 'api_token': 'cf-key'}

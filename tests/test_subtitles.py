@@ -434,3 +434,21 @@ class TestBurnWithMark:
         cmd = captured["cmd"]
         assert cmd[:5] == ["ffmpeg", "-y", "-i", "in.mp4", "-vf"]
         assert cmd[5:8] == [cmd[5], "-c:a", "copy"] and cmd[-1] == "out.mp4"
+
+
+def test_caption_blocks_break_at_speech_pauses_and_sentence_endings():
+    import subtitles
+    words = [
+        {'word': ' Hello.', 'start': 0.0, 'end': 0.3},
+        {'word': ' Welcome', 'start': 0.35, 'end': 0.6},
+        {'word': ' back', 'start': 1.3, 'end': 1.5},
+    ]
+    blocks = subtitles._collect_word_blocks({'segments': [{'words': words}]}, 0, 2, max_chars=100, max_duration=10)
+    assert [[word['word'] for word in block] for block in blocks] == [['Hello.'], ['Welcome'], ['back']]
+
+
+def test_caption_blocks_keep_short_abbreviations_with_following_words():
+    import subtitles
+    words = [{'word': ' Dr.', 'start': 0.0, 'end': 0.2}, {'word': ' Smith', 'start': 0.25, 'end': 0.5}]
+    blocks = subtitles._collect_word_blocks({'segments': [{'words': words}]}, 0, 1, max_chars=100, max_duration=10)
+    assert [[word['word'] for word in block] for block in blocks] == [['Dr.', 'Smith']]

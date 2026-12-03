@@ -213,7 +213,18 @@ def _collect_word_blocks(transcript, clip_start, clip_end, max_chars=20, max_dur
 
         too_wide = fits is not None and not fits(
             [w['word'] for w in current_block] + [word['word']])
-        if current_text_len + len(word['word']) > max_chars or duration > max_duration or too_wide:
+        # Keep captions aligned with speech pauses and complete sentences.
+        # Existing width and duration limits still apply; short abbreviations
+        # should not create an artificial break in the middle of a sentence.
+        previous = current_block[-1]
+        silence = word['start'] - previous['end']
+        previous_text = previous['word'].rstrip('\"\'’”)]}')
+        sentence_end = bool(re.search(r'[!?…。]$', previous_text))
+        abbreviations = {'mr.', 'mrs.', 'ms.', 'dr.', 'prof.', 'sr.', 'jr.', 'st.', 'vs.', 'etc.'}
+        if previous_text.endswith('.') and previous_text.casefold() not in abbreviations:
+            sentence_end = True
+        if (current_text_len + len(word['word']) > max_chars or duration > max_duration
+                or too_wide or silence > 0.6 or sentence_end):
             blocks.append(current_block)
             current_block = [word]
             block_start = word['start']

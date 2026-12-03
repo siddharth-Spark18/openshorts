@@ -81,3 +81,18 @@ def test_kokoro_uses_voice_accent_for_phonemization():
     assert factory_kokoro.voice_language('bf_emma') == 'en-gb'
     assert factory_kokoro.voice_language('bm_daniel') == 'en-gb'
     assert factory_kokoro.voice_language('af_heart') == 'en-us'
+
+
+def test_google_hindi_voice_uses_hindi_language_code(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
+    monkeypatch.delenv('GOOGLE_TTS_CREDENTIALS_JSON', raising=False)
+    jobs_db.init_db()
+    creds = SimpleNamespace(token='token', refresh=lambda request: None)
+    monkeypatch.setattr(factory_tts.google.auth, 'default', lambda **kwargs: (creds, 'project'))
+    calls = []
+    def post(url, **kwargs):
+        calls.append(kwargs['json'])
+        return httpx.Response(200, json={'audioContent': base64.b64encode(b'wave').decode()}, request=httpx.Request('POST', url))
+    monkeypatch.setattr(factory_tts.httpx, 'post', post)
+    factory_tts.synthesize('नमस्ते', tmp_path / 'hindi.wav', 'hi-IN-Neural2-A')
+    assert calls[0]['voice'] == {'languageCode': 'hi-IN', 'name': 'hi-IN-Neural2-A'}

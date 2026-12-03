@@ -188,6 +188,8 @@ def install(app, password, library):
         name: str
         content_type: str
         style: str = ''
+        visual_style: str = 'illustrated'
+        language: str = 'en'
 
     class FactoryIdea(BaseModel):
         idea: str
@@ -200,6 +202,8 @@ def install(app, password, library):
 
     class FactoryProjectSettings(BaseModel):
         style: str = ''
+        visual_style: str | None = None
+        language: str | None = None
         daily_target: int = 1
         publishing_mode: str = 'manual'
         schedule_times: list[str] | None = None
@@ -231,6 +235,10 @@ def install(app, password, library):
             for channel in channels:
                 settings = con.execute("SELECT style,daily_target,publishing_mode FROM factory_project_settings WHERE channel_id=?", (channel['id'],)).fetchone()
                 channel['settings'] = dict(settings) if settings else {'style': '', 'daily_target': 1, 'publishing_mode': 'manual'}
+                visual = con.execute('SELECT visual_style FROM factory_visual_styles WHERE channel_id=?', (channel['id'],)).fetchone()
+                channel['settings']['visual_style'] = visual['visual_style'] if visual else 'illustrated'
+                language = con.execute('SELECT language FROM factory_project_languages WHERE channel_id=?', (channel['id'],)).fetchone()
+                channel['settings']['language'] = language['language'] if language else 'en'
                 schedule = con.execute('SELECT timezone,times_json FROM factory_project_schedule WHERE channel_id=?', (channel['id'],)).fetchone()
                 if schedule:
                     channel['settings']['schedule_times'] = json.loads(schedule['times_json'])
@@ -274,12 +282,20 @@ def install(app, password, library):
         style = body.style.strip()
         if not name or len(name) > 100 or body.content_type not in {"gaming_clips", "workplace_skits", "mystery_stories"} or len(style) > 2000:
             raise HTTPException(400, "Enter a valid name, content type, and creative direction (up to 2,000 characters).")
+        if body.visual_style not in {'illustrated', 'motion_comic'} or (body.visual_style == 'motion_comic' and body.content_type != 'mystery_stories'):
+            raise HTTPException(400, 'Choose a visual style supported by this project type.')
+        if body.language not in {'en', 'hi'}:
+            raise HTTPException(400, 'Choose English or Hindi.')
         row = {"id": str(uuid4()), "name": name, "content_type": body.content_type,
                "created_at": jobs_db._utcnow()}
         with jobs_db._conn() as con:
             con.execute("INSERT INTO factory_channels VALUES (:id,:name,:content_type,:created_at)", row)
             con.execute("INSERT INTO factory_project_settings (channel_id,style,daily_target,publishing_mode) VALUES (?,?,?,?)",
                         (row['id'], style, 1, 'manual'))
+            con.execute('INSERT INTO factory_visual_styles VALUES (?,?)', (row['id'], body.visual_style))
+            con.execute('INSERT INTO factory_project_languages VALUES (?,?)', (row['id'], body.language))
+            if body.language == 'hi':
+                con.execute('INSERT INTO factory_voice_settings VALUES (?,?,?,?)', (row['id'], 'mithi', 'charvi', 'anirban'))
         return row
 
     @app.put('/api/factory/channels/{channel_id}/settings')
@@ -291,6 +307,22 @@ def install(app, password, library):
             con.execute('BEGIN IMMEDIATE')
             if not con.execute('SELECT 1 FROM factory_channels WHERE id=?', (str(channel_id),)).fetchone():
                 raise HTTPException(404, 'Project not found.')
+            if body.language is not None:
+                if body.language not in {'en', 'hi'}:
+                    raise HTTPException(400, 'Choose English or Hindi.')
+                previous_language = con.execute('SELECT language FROM factory_project_languages WHERE channel_id=?', (str(channel_id),)).fetchone()
+                language_changed = body.language != (previous_language['language'] if previous_language else 'en')
+                con.execute('INSERT INTO factory_project_languages VALUES (?,?) ON CONFLICT(channel_id) DO UPDATE SET language=excluded.language', (str(channel_id), body.language))
+                voice = con.execute('SELECT provider FROM factory_voice_settings WHERE channel_id=?', (str(channel_id),)).fetchone()
+                if language_changed and body.language == 'hi' and (not voice or voice['provider'] != 'mithi'):
+                    con.execute("INSERT INTO factory_voice_settings VALUES (?,'mithi','charvi','anirban') ON CONFLICT(channel_id) DO UPDATE SET provider='mithi',voice_one='charvi',voice_two='anirban'", (str(channel_id),))
+                elif language_changed and body.language == 'en' and voice and voice['provider'] == 'mithi':
+                    con.execute("UPDATE factory_voice_settings SET provider='kokoro',voice_one='af_heart',voice_two='am_adam' WHERE channel_id=?", (str(channel_id),))
+            if body.visual_style is not None:
+                channel_type = con.execute('SELECT content_type FROM factory_channels WHERE id=?', (str(channel_id),)).fetchone()['content_type']
+                if body.visual_style not in {'illustrated', 'motion_comic'} or (body.visual_style == 'motion_comic' and channel_type != 'mystery_stories'):
+                    raise HTTPException(400, 'Choose a visual style supported by this project type.')
+                con.execute('INSERT INTO factory_visual_styles VALUES (?,?) ON CONFLICT(channel_id) DO UPDATE SET visual_style=excluded.visual_style', (str(channel_id), body.visual_style))
             old_settings = con.execute('SELECT publishing_mode FROM factory_project_settings WHERE channel_id=?', (str(channel_id),)).fetchone()
             existing = con.execute('SELECT timezone,times_json FROM factory_project_schedule WHERE channel_id=?', (str(channel_id),)).fetchone()
             times = body.schedule_times if body.schedule_times is not None else (json.loads(existing['times_json']) if existing else [])
@@ -340,8 +372,8 @@ def install(app, password, library):
     @app.put('/api/factory/channels/{channel_id}/voice')
     def update_factory_voice(channel_id: UUID, body: FactoryVoiceSettings):
         import factory_tts
-        valid_voices = factory_tts.KOKORO_VOICES if body.provider == 'kokoro' else factory_tts.VOICES
-        if body.provider not in {'offline', 'google', 'kokoro'} or body.voice_one not in valid_voices or body.voice_two not in valid_voices:
+        valid_voices = factory_tts.MITHI_VOICES if body.provider == 'mithi' else (factory_tts.KOKORO_VOICES if body.provider == 'kokoro' else factory_tts.VOICES)
+        if body.provider not in {'offline', 'google', 'kokoro', 'mithi'} or body.voice_one not in valid_voices or body.voice_two not in valid_voices:
             raise HTTPException(400, 'Choose a valid voice provider and voices.')
         with jobs_db._conn() as con:
             if not con.execute('SELECT 1 FROM factory_channels WHERE id=?', (str(channel_id),)).fetchone():
@@ -371,7 +403,7 @@ def install(app, password, library):
         if not 1 <= body.count <= 5:
             raise HTTPException(400, 'Choose between one and five ideas.')
         with jobs_db._conn() as con:
-            channel = con.execute("SELECT c.name,c.content_type,COALESCE(p.style,'') AS style FROM factory_channels c "
+            channel = con.execute("SELECT c.name,c.content_type,COALESCE(p.style,'') AS style,COALESCE((SELECT language FROM factory_project_languages WHERE channel_id=c.id),'en') AS language FROM factory_channels c "
                                   "LEFT JOIN factory_project_settings p ON p.channel_id=c.id WHERE c.id=?", (str(channel_id),)).fetchone()
         if not channel:
             raise HTTPException(404, 'Project not found.')
@@ -381,7 +413,7 @@ def install(app, password, library):
         if not api_key:
             raise HTTPException(400, 'Add a Gemini API key in Settings first.')
         try:
-            ideas = await asyncio.to_thread(factory_story.generate_ideas, channel['style'], body.count, api_key, **({'content_type': 'mystery_stories'} if channel['content_type'] == 'mystery_stories' else {}))
+            ideas = await asyncio.to_thread(factory_story.generate_ideas, channel['style'], body.count, api_key, **({**({'content_type': 'mystery_stories'} if channel['content_type'] == 'mystery_stories' else {}), **({'language': 'hi'} if channel['language'] == 'hi' else {})}))
         except Exception as exc:
             print(f'Idea generation failed: {type(exc).__name__}')
             raise HTTPException(502, 'Could not generate ideas. Check your Gemini connection and try again.') from exc
@@ -425,7 +457,7 @@ def install(app, password, library):
         import factory_story
         with jobs_db._conn() as con:
             idea = con.execute(
-                "SELECT i.idea,i.status,c.content_type, COALESCE(p.style, '') AS style FROM factory_ideas i "
+                "SELECT i.idea,i.status,c.content_type, COALESCE(p.style, '') AS style,COALESCE((SELECT language FROM factory_project_languages WHERE channel_id=c.id),'en') AS language FROM factory_ideas i "
                 "JOIN factory_channels c ON c.id=i.channel_id LEFT JOIN factory_project_settings p ON p.channel_id=c.id WHERE i.id=?", (str(idea_id),)).fetchone()
             previous = con.execute("SELECT revision FROM factory_scripts WHERE idea_id=?", (str(idea_id),)).fetchone()
         if not idea:
@@ -440,7 +472,7 @@ def install(app, password, library):
             prompt_idea = idea['idea']
             if idea['style']:
                 prompt_idea += '\n\nDesired project style: ' + idea['style']
-            script = await asyncio.to_thread(factory_story.generate_script, prompt_idea, api_key, **({'content_type': 'mystery_stories'} if idea['content_type'] == 'mystery_stories' else {}))
+            script = await asyncio.to_thread(factory_story.generate_script, prompt_idea, api_key, **({**({'content_type': 'mystery_stories'} if idea['content_type'] == 'mystery_stories' else {}), **({'language': 'hi'} if idea['language'] == 'hi' else {})}))
         except Exception as exc:
             print(f"Script generation failed: {type(exc).__name__}")
             raise HTTPException(502, "Could not generate the script. Check your Gemini connection and try again.") from exc
@@ -488,13 +520,16 @@ def install(app, password, library):
             con.execute("UPDATE factory_publish_queue SET status='cancelled',updated_at=? WHERE idea_id=? AND status='pending'", (jobs_db._utcnow(), str(idea_id)))
         return {"status": body.status, "revision": body.revision + 1}
 
-    async def _run_factory_skit(idea_id, revision, script, output, voice_settings, content_type):
+    async def _run_factory_skit(idea_id, revision, script, output, voice_settings, content_type, visual_style):
         import factory_render
         import factory_tts
         status, error = 'failed', 'Rendering was interrupted. Try again.'
         try:
             options = {'content_type': 'mystery_stories'} if content_type == 'mystery_stories' else {}
-            if voice_settings and voice_settings['provider'] in {'google', 'kokoro'}:
+            if visual_style == 'motion_comic':
+                options['visual_style'] = visual_style
+                options['image_credentials'] = {'account_id': os.environ.get('CLOUDFLARE_ACCOUNT_ID', ''), 'api_token': os.environ.get('CLOUDFLARE_WORKERS_AI_TOKEN', '')}
+            if voice_settings and voice_settings['provider'] in {'google', 'kokoro', 'mithi'}:
                 options['voice_settings'] = voice_settings
             await asyncio.to_thread(factory_render.render, script, output, **options)
             with jobs_db._conn() as con:
@@ -537,6 +572,52 @@ def install(app, password, library):
             finally:
                 app.state.factory_render_active = False
 
+    @app.post('/api/factory/ideas/{idea_id}/artwork')
+    async def upload_factory_artwork(idea_id: UUID, role: str = Form(...), file: UploadFile = File(...)):
+        import io
+        from PIL import Image, ImageOps, UnidentifiedImageError
+        import factory_render
+        async with factory_render_lock:
+            if app.state.factory_render_active:
+                raise HTTPException(409, 'Wait for the current render to finish.')
+            with jobs_db._conn() as con:
+                row = con.execute('SELECT s.script,c.content_type FROM factory_scripts s JOIN factory_ideas i ON i.id=s.idea_id JOIN factory_channels c ON c.id=i.channel_id WHERE s.idea_id=?', (str(idea_id),)).fetchone()
+                voice = con.execute('SELECT v.provider,v.voice_one,v.voice_two FROM factory_voice_settings v JOIN factory_ideas i ON i.channel_id=v.channel_id WHERE i.id=?', (str(idea_id),)).fetchone()
+            if not row or row['content_type'] != 'mystery_stories':
+                raise HTTPException(404, 'A mystery script is required before adding artwork.')
+            try:
+                lines = factory_render.dialogue_lines(row['script'])
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            cast = list(dict.fromkeys(speaker.lower() for speaker, _ in lines))
+            if len(cast) > 3:
+                raise HTTPException(400, 'Motion comic supports up to three speakers.')
+            roles = {f'speaker-{n + 1}': n for n in range(len(cast))}
+            roles['cutaway'] = len(cast)
+            if role not in roles:
+                raise HTTPException(400, 'Choose a valid speaker or establishing shot.')
+            data = await file.read(10 * 1024 * 1024 + 1)
+            if len(data) > 10 * 1024 * 1024:
+                raise HTTPException(413, 'Choose an image smaller than 10 MB.')
+            try:
+                with Image.open(io.BytesIO(data)) as image:
+                    if image.width * image.height > 30_000_000:
+                        raise ValueError('Image too large')
+                    image.load()
+                    normalized = ImageOps.fit(image.convert('RGB'), (864, 1536), method=Image.Resampling.LANCZOS)
+            except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
+                raise HTTPException(400, 'Choose a valid image under 30 megapixels.')
+            folder = library.root / 'factory' / str(idea_id) / factory_render._artwork_folder(row['script'], dict(voice) if voice else None)
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / f'comic-{roles[role]}.jpg'
+            temporary = folder / f'.{target.name}.tmp'
+            try:
+                normalized.save(temporary, format='JPEG', quality=90)
+                os.replace(temporary, target)
+            finally:
+                temporary.unlink(missing_ok=True)
+            return {'ok': True, 'role': role}
+
     @app.post("/api/factory/ideas/{idea_id}/render", status_code=202)
     async def render_factory_skit(idea_id: UUID):
         import factory_render
@@ -551,7 +632,7 @@ def install(app, password, library):
             with jobs_db._conn() as con:
                 con.execute('BEGIN IMMEDIATE')
                 ensure_not_publishing(con, idea_id)
-                row = con.execute("SELECT s.script,s.revision,c.content_type FROM factory_scripts s "
+                row = con.execute("SELECT s.script,s.revision,c.content_type,COALESCE(vs.visual_style,'illustrated') AS visual_style FROM factory_scripts s LEFT JOIN factory_ideas vi ON vi.id=s.idea_id LEFT JOIN factory_visual_styles vs ON vs.channel_id=vi.channel_id "
                                   "JOIN factory_ideas i ON i.id=s.idea_id JOIN factory_channels c ON c.id=i.channel_id "
                                   "WHERE s.idea_id=? AND s.status='approved' AND i.status='approved'", (str(idea_id),)).fetchone()
                 voice = con.execute('SELECT v.provider,v.voice_one,v.voice_two FROM factory_voice_settings v '
@@ -580,7 +661,7 @@ def install(app, password, library):
                             (jobs_db._utcnow(), str(idea_id)))
             app.state.factory_render_active = True
             output = library.root / 'factory' / str(idea_id) / f'{row["revision"]}.mp4'
-            asyncio.create_task(_run_factory_skit(str(idea_id), row['revision'], row['script'], output, dict(voice) if voice else None, row['content_type']))
+            asyncio.create_task(_run_factory_skit(str(idea_id), row['revision'], row['script'], output, dict(voice) if voice else None, row['content_type'], row['visual_style']))
             return {"status": "processing"}
 
     app.state.factory_render_skit = render_factory_skit

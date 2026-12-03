@@ -27,7 +27,7 @@ async def produce_next(app):
                     "WHERE status='generating' AND updated_at<?", (jobs_db._utcnow(), stale_before))
         if con.execute("SELECT 1 FROM factory_auto_state WHERE status IN ('generating','rendering') LIMIT 1").fetchone():
             return False
-        rows = con.execute("SELECT c.id,c.content_type,p.style,p.daily_target,COALESCE(a.status,'idle') AS auto_status "
+        rows = con.execute("SELECT c.id,c.content_type,p.style,p.daily_target,COALESCE((SELECT language FROM factory_project_languages WHERE channel_id=c.id),'en') AS language,COALESCE(a.status,'idle') AS auto_status "
                            "FROM factory_channels c JOIN factory_project_settings p ON p.channel_id=c.id "
                            "LEFT JOIN factory_auto_state a ON a.channel_id=c.id "
                            "WHERE c.content_type IN ('workplace_skits','mystery_stories') AND p.publishing_mode='automatic' ORDER BY c.created_at").fetchall()
@@ -84,11 +84,11 @@ async def produce_next(app):
                 style += ('\n\nPreviously published concepts with comparatively high engagement; '
                           'use only as inspiration for themes, do not repeat them:\n' +
                           '\n'.join('- ' + example[:400] for example in examples))
-            ideas = await asyncio.to_thread(factory_story.generate_ideas, style, 3, key, **({'content_type': 'mystery_stories'} if chosen['content_type'] == 'mystery_stories' else {}))
+            ideas = await asyncio.to_thread(factory_story.generate_ideas, style, 3, key, **({**({'content_type': 'mystery_stories'} if chosen['content_type'] == 'mystery_stories' else {}), **({'language': 'hi'} if chosen['language'] == 'hi' else {})}))
             idea = factory_story.choose_fresh_idea(ideas, recent)
             source = idea + ('\n\nDesired project style: ' + chosen['style'] if chosen['style'] else '')
             for attempt in range(3):
-                script = await asyncio.to_thread(factory_story.generate_script, source, key, **({'content_type': 'mystery_stories'} if chosen['content_type'] == 'mystery_stories' else {}))
+                script = await asyncio.to_thread(factory_story.generate_script, source, key, **({**({'content_type': 'mystery_stories'} if chosen['content_type'] == 'mystery_stories' else {}), **({'language': 'hi'} if chosen['language'] == 'hi' else {})}))
                 try:
                     factory_story.validate_automatic_script(script)
                     break

@@ -74,3 +74,6 @@ library/
 
 # Rust build output
 osrender/target/
+
+# Local experiments and generated model artifacts
+work/

@@ -5,6 +5,7 @@ services:
       context: .
       args:
         GPU: "0"
+        ENABLE_MITHI: ${ENABLE_MITHI:-0}
     restart: unless-stopped
     environment:
       OWNER_PASSWORD: ${OWNER_PASSWORD:?Set OWNER_PASSWORD for the private workspace}
@@ -24,6 +25,8 @@ services:
       YOUTUBE_DATA_API_KEY: ${YOUTUBE_DATA_API_KEY:-}
       YOUTUBE_COOKIES_PATH: /app/output/.youtube-cookies.txt
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_WORKERS_AI_TOKEN: ${CLOUDFLARE_WORKERS_AI_TOKEN:-}
       UPLOAD_POST_API_KEY: ${UPLOAD_POST_API_KEY:-}
       MAX_CONCURRENT_JOBS: ${MAX_CONCURRENT_JOBS:-1}
       CLIP_WORKERS: ${CLIP_WORKERS:-1}

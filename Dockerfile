@@ -54,6 +54,20 @@ RUN if [ "$GPU" = "1" ]; then LOCK=requirements-gpu.lock; else LOCK=requirements
 COPY requirements-kokoro.lock ./
 RUN pip install --no-cache-dir --no-deps -r requirements-kokoro.lock && pip check
 
+# Hindi speech is opt-in: its separate environment avoids changing the main
+# application's pinned dependencies. Disabled by default to save disk space.
+ARG ENABLE_MITHI=0
+COPY requirements-mithi.lock ./
+RUN mkdir -p /opt/mithi /opt/openshorts/mithi \
+ && if [ "$ENABLE_MITHI" = "1" ]; then \
+      python -m venv /opt/mithi \
+      && /opt/mithi/bin/pip install --no-cache-dir uv==0.12.19 \
+      && /opt/mithi/bin/uv pip install --no-cache --no-deps --python /opt/mithi/bin/python \
+           --index https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match -r requirements-mithi.lock \
+      && /opt/mithi/bin/uv pip check --python /opt/mithi/bin/python \
+      && /opt/mithi/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('Oomni/mithi-v2-flash', revision='1fc0dd68496a2483508ec764d310146c41ff90be', local_dir='/opt/openshorts/mithi', allow_patterns=['run.py','config.json','*.safetensors','indic_encoder/*','LICENSE'])"; \
+    fi
+
 # PyTorch's C++ headers and static build metadata are unnecessary for inference.
 # Remove them in the builder before copying the environment into the final image.
 RUN if [ "$GPU" != "1" ]; then \
@@ -133,6 +147,8 @@ ENV BGUTIL_SCRIPT_PATH=/opt/bgutil-provider/server/build/generate_once.js
 
 # Copy virtual env from builder
 COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /opt/mithi /opt/mithi
+COPY --from=builder /opt/openshorts/mithi /opt/openshorts/mithi
 # Empty on CPU builds.
 COPY --from=osrender /out/ /usr/local/bin/
 ENV PATH="/opt/venv/bin:$PATH"

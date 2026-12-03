@@ -12,7 +12,11 @@ import httpx
 import jobs_db
 
 MONTHLY_LIMIT = 750_000
-VOICES = {'en-US-Neural2-F', 'en-US-Neural2-D', 'en-US-Neural2-C', 'en-US-Neural2-J'}
+VOICE_LANGUAGES = {**{voice: 'en-US' for voice in ('en-US-Neural2-F', 'en-US-Neural2-D', 'en-US-Neural2-C', 'en-US-Neural2-J')},
+                   **{voice: 'hi-IN' for voice in ('hi-IN-Neural2-A', 'hi-IN-Neural2-B', 'hi-IN-Neural2-C', 'hi-IN-Neural2-D')}}
+VOICES = set(VOICE_LANGUAGES)
+MITHI_VOICES = {'charvi', 'ahana', 'vaidehi', 'malini', 'jahnavi', 'satvik', 'anirban', 'nakul', 'vasant', 'siddhant'}
+MITHI_FEMALE_VOICES = {'charvi', 'ahana', 'vaidehi', 'malini', 'jahnavi'}
 KOKORO_VOICES = {
     'af_alloy', 'af_aoede', 'af_bella', 'af_heart', 'af_jessica', 'af_kore',
     'af_nicole', 'af_nova', 'af_river', 'af_sarah', 'af_sky',
@@ -56,7 +60,7 @@ def synthesize(text, path, voice):
     try:
         response = httpx.post('https://texttospeech.googleapis.com/v1/text:synthesize', timeout=45,
             headers={'Authorization': 'Bearer ' + creds.token},
-            json={'input': {'text': text}, 'voice': {'languageCode': 'en-US', 'name': voice},
+            json={'input': {'text': text}, 'voice': {'languageCode': VOICE_LANGUAGES[voice], 'name': voice},
                   'audioConfig': {'audioEncoding': 'LINEAR16', 'speakingRate': 1.0}})
         response.raise_for_status()
         audio = base64.b64decode(response.json()['audioContent'], validate=True)

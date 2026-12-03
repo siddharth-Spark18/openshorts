@@ -98,6 +98,8 @@ function projectUrl(projectId, view = 'drafts') {
   return `#app?${params.toString()}`;
 }
 
+const mithiVoiceNames = { charvi: 'Charvi (female)', ahana: 'Ahana (female)', vaidehi: 'Vaidehi (female)', malini: 'Malini (female)', jahnavi: 'Jahnavi (female)', anirban: 'Anirban (male)', satvik: 'Satvik (male)', nakul: 'Nakul (male)', vasant: 'Vasant (male)', siddhant: 'Siddhant (male)' };
+
 export function VoiceSettings({ channel, busy, save }) {
   const [provider, setProvider] = useState(channel.voice_settings.provider);
   const [voiceOne, setVoiceOne] = useState(channel.voice_settings.voice_one);
@@ -105,12 +107,12 @@ export function VoiceSettings({ channel, busy, save }) {
   return <form className="space-y-4" onSubmit={e => { e.preventDefault(); save(channel.id, { provider, voice_one: voiceOne, voice_two: voiceTwo }); }}>
     <div><h3 className="text-ink font-semibold">Character voices</h3><p className="text-sm text-muted mt-1">Choose how dialogue is spoken when the next video is rendered.</p></div>
     <label className="block text-sm text-ink" htmlFor={`voice-provider-${channel.id}`}>Voice engine</label>
-    <select id={`voice-provider-${channel.id}`} className="input-field w-full" value={provider} onChange={e => { const next = e.target.value; setProvider(next); setVoiceOne(next === 'kokoro' ? 'af_heart' : 'en-US-Neural2-F'); setVoiceTwo(next === 'kokoro' ? 'am_adam' : 'en-US-Neural2-D'); }}>
-      <option value="offline">Basic offline voices</option><option value="kokoro">Kokoro offline voices</option><option value="google">Google Cloud Neural2</option>
+    <select id={`voice-provider-${channel.id}`} className="input-field w-full" value={provider} onChange={e => { const next = e.target.value; setProvider(next); setVoiceOne(next === 'mithi' ? 'charvi' : next === 'kokoro' ? 'af_heart' : 'en-US-Neural2-F'); setVoiceTwo(next === 'mithi' ? 'anirban' : next === 'kokoro' ? 'am_adam' : 'en-US-Neural2-D'); }}>
+      <option value="offline">Basic offline voices</option><option value="mithi">Mithi local Hindi voices</option><option value="kokoro">Kokoro offline voices</option><option value="google">Google Cloud Neural2</option>
     </select>
     {provider !== 'offline' && <>
-      <div className="grid sm:grid-cols-2 gap-4">{[[voiceOne, setVoiceOne, 'First character'], [voiceTwo, setVoiceTwo, 'Second character']].map(([value, setter, label]) => <label key={label} className="text-sm text-ink space-y-2"><span className="block">{label}</span><select className="input-field w-full" value={value} onChange={e => setter(e.target.value)}>{provider === 'kokoro' ? Object.entries(kokoroVoiceNames).map(([group, voices]) => <optgroup key={group} label={group}>{Object.entries(voices).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>) : Object.entries(voiceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>)}</div>
-      <p className="text-sm text-muted">{provider === 'kokoro' ? 'Runs locally on the server using English voices. No speech API key is required.' : 'Requires Google Cloud Text-to-Speech credentials and billing setup. This workspace limits requests to 750,000 characters per UTC month; other Google usage is not included.'}</p>
+      <div className="grid sm:grid-cols-2 gap-4">{[[voiceOne, setVoiceOne, 'First character'], [voiceTwo, setVoiceTwo, 'Second character']].map(([value, setter, label]) => <label key={label} className="text-sm text-ink space-y-2"><span className="block">{label}</span><select className="input-field w-full" value={value} onChange={e => setter(e.target.value)}>{provider === 'mithi' ? Object.entries(mithiVoiceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>) : provider === 'kokoro' ? Object.entries(kokoroVoiceNames).map(([group, voices]) => <optgroup key={group} label={group}>{Object.entries(voices).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>) : Object.entries(voiceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>)}</div>
+      <p className="text-sm text-muted">{provider === 'mithi' ? 'Hindi speech runs locally without a speech API key. The model must be installed on the server.' : provider === 'kokoro' ? 'Runs locally on the server using English voices. No speech API key is required.' : 'Requires Google Cloud Text-to-Speech credentials and billing setup. This workspace limits requests to 750,000 characters per UTC month; other Google usage is not included.'}</p>
     </>}
     <button className="btn-ghost px-4 py-2" disabled={busy}>Save voices</button>
   </form>;
@@ -118,6 +120,8 @@ export function VoiceSettings({ channel, busy, save }) {
 
 function ProjectSettings({ channel, busy, save, disconnectAccount, retryProduction }) {
   const [style, setStyle] = useState(channel.settings.style);
+  const [visualStyle, setVisualStyle] = useState(channel.settings.visual_style || 'illustrated');
+  const [language, setLanguage] = useState(channel.settings.language || 'en');
   const [dailyTarget, setDailyTarget] = useState(channel.settings.daily_target);
   const [publishingMode, setPublishingMode] = useState(channel.settings.publishing_mode);
   const [customSchedule, setCustomSchedule] = useState((channel.settings.schedule_times || []).length > 0);
@@ -138,25 +142,29 @@ function ProjectSettings({ channel, busy, save, disconnectAccount, retryProducti
       }));
     }
   }
-  return <div className="space-y-4 border-t border-rule pt-4">
-    <div>
-      <h3 className="text-ink font-semibold">Connected accounts</h3>
+  return <div className="space-y-6">
+    <section className="rounded-2xl border border-rule bg-paper2 p-5 sm:p-6 space-y-4">
+      <div><h3 className="text-lg text-ink font-semibold">Connected accounts</h3><p className="text-sm text-muted mt-1">Choose where this project publishes.</p></div>
+      <div className="grid sm:grid-cols-2 gap-3"><div className="rounded-xl border border-rule p-4 space-y-2">
       <p className="text-sm text-muted mt-1">YouTube: {channel.connections.youtube.connected ? channel.connections.youtube.channel_title : 'Not connected'}</p>
       {channel.connections.youtube.connected
         ? <button type="button" className="btn-quiet px-3 py-2" disabled={busy} onClick={() => disconnectAccount(channel.id, 'youtube')}>Disconnect YouTube</button>
         : channel.connections.youtube.available ? <a className="text-brass underline" href={`/api/factory/channels/${channel.id}/youtube/connect`}>Connect YouTube</a>
           : <p className="text-sm text-muted">YouTube connection needs server credentials.</p>}
-      <p className="text-sm text-muted">Instagram: {channel.connections.instagram.connected ? `@${channel.connections.instagram.username}` : 'Not connected'}</p>
+      </div><div className="rounded-xl border border-rule p-4 space-y-2"><p className="text-sm text-muted">Instagram: {channel.connections.instagram.connected ? `@${channel.connections.instagram.username}` : 'Not connected'}</p>
       {channel.connections.instagram.connected
         ? <button type="button" className="btn-quiet px-3 py-2" disabled={busy} onClick={() => disconnectAccount(channel.id, 'instagram')}>Disconnect Instagram</button>
         : channel.connections.instagram.available ? <a className="text-brass underline" href={`/api/factory/channels/${channel.id}/instagram/connect`}>Connect Instagram</a>
-          : <p className="text-sm text-muted">Instagram connection needs a Meta app and a professional account.</p>}
-    </div>
-    <form className="space-y-3" onSubmit={e => { e.preventDefault(); save(channel.id, { style, daily_target: Number(dailyTarget), publishing_mode: publishingMode, schedule_times: customSchedule ? scheduleTimes : [], schedule_timezone: customSchedule ? scheduleTimezone : null }); }}>
-      <h3 className="text-ink font-semibold">Production settings</h3>
-      <label className="block text-sm text-ink" htmlFor={`style-${channel.id}`}>Video style and creative direction</label>
+          : <p className="text-sm text-muted">Instagram connection needs a Meta app and a professional account.</p>}</div></div>
+    </section>
+    <form className="space-y-6" onSubmit={e => { e.preventDefault(); save(channel.id, { style, visual_style: visualStyle, language, daily_target: Number(dailyTarget), publishing_mode: publishingMode, schedule_times: customSchedule ? scheduleTimes : [], schedule_timezone: customSchedule ? scheduleTimezone : null }); }}>
+      <section className="rounded-2xl border border-rule bg-paper2 p-5 sm:p-6 space-y-3"><div><h3 className="text-lg text-ink font-semibold">Creative direction</h3><p className="text-sm text-muted mt-1">Guide the stories this project creates.</p></div>
+      {channel.content_type === 'mystery_stories' && <div className="space-y-2"><label className="block text-sm text-ink" htmlFor={`visual-style-${channel.id}`}>Visual style</label><select id={`visual-style-${channel.id}`} className="input-field w-full" value={visualStyle} onChange={e => setVisualStyle(e.target.value)}><option value="illustrated">Classic illustrated</option><option value="motion_comic">Cinematic motion comic</option></select><p className="text-sm text-muted">Motion comic generates illustrations with Cloudflare Workers AI. Configure a free-plan account on the server. Changes apply to future renders.</p></div>}
+      {channel.content_type !== 'gaming_clips' && <div className="space-y-2"><label className="block text-sm text-ink" htmlFor={`language-${channel.id}`}>Video language</label><select id={`language-${channel.id}`} className="input-field w-full" value={language} onChange={e => setLanguage(e.target.value)}><option value="en">English</option><option value="hi">Hindi</option></select><p className="text-sm text-muted">Changing the language sets the matching local voice engine for future videos.</p></div>}
+      <label className="block text-sm text-ink" htmlFor={`style-${channel.id}`}>Creative direction</label>
       <textarea id={`style-${channel.id}`} className="input-field w-full" rows={3} maxLength={2000} value={style} onChange={e => setStyle(e.target.value)} placeholder="e.g. Short, funny workplace stories with a surprise ending" />
-      <p className="text-sm text-muted">Used when generating workplace skit scripts.</p>
+      <p className="text-sm text-muted">Used when generating ideas and scripts for story projects.</p></section>
+      <section className="rounded-2xl border border-rule bg-paper2 p-5 sm:p-6 space-y-4"><div><h3 className="text-lg text-ink font-semibold">Publishing schedule</h3><p className="text-sm text-muted mt-1">Set your daily target and preferred posting times.</p></div>
       <label className="block text-sm text-ink" htmlFor={`target-${channel.id}`}>Videos per day</label>
       <input id={`target-${channel.id}`} className="input-field w-full" type="number" min="1" max="20" required value={dailyTarget} onChange={e => changeTarget(e.target.value)} />
       <div className="rounded-xl border border-rule bg-paper2 p-4 space-y-4">
@@ -174,8 +182,8 @@ function ProjectSettings({ channel, busy, save, disconnectAccount, retryProducti
       <select id={`mode-${channel.id}`} className="input-field w-full" value={publishingMode} onChange={e => setPublishingMode(e.target.value)}>
         <option value="manual">Manual publishing</option><option value="automatic">Automatic publishing</option>
       </select>
-      <p className="text-sm text-muted">Automatic mode creates and publishes workplace skits without review. Manual mode lets you review ideas, scripts, and videos.{!customSchedule && ' Existing scheduled posts keep their times; new posts are spaced throughout the day.'}</p>
-      <button className="btn-ghost px-4 py-2" disabled={busy || (customSchedule && (scheduleTimes.length !== Number(dailyTarget) || new Set(scheduleTimes).size !== scheduleTimes.length))}>Save settings</button>
+      <p className="text-sm text-muted">Automatic mode creates and publishes stories without review. Manual mode lets you review ideas, scripts, and videos.{!customSchedule && ' Existing scheduled posts keep their times; new posts are spaced throughout the day.'}</p>
+      </section><button className="btn-primary px-5 py-2.5" disabled={busy || (customSchedule && (scheduleTimes.length !== Number(dailyTarget) || new Set(scheduleTimes).size !== scheduleTimes.length))}>Save settings</button>
     </form>
     {channel.auto_production.status === 'failed' && <div role="alert" className="text-sm text-danger">
       <p>{channel.auto_production.error || 'Automatic production stopped.'}</p>
@@ -185,7 +193,32 @@ function ProjectSettings({ channel, busy, save, disconnectAccount, retryProducti
   </div>;
 }
 
-function ScriptEditor({ idea, busy, act, youtubeConnected, instagramConnected }) {
+function StoryArtwork({ idea }) {
+  const [role, setRole] = useState('cutaway');
+  const [file, setFile] = useState(null);
+  const [message, setMessage] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const speakers = [...new Set((idea.script || '').split('\n').map(line => line.match(/^\s*([\w][\w .-]{0,28}):\s*\S/)?.[1]).filter(name => name && !['title', 'scene', 'setting', 'narration', 'hook', 'description'].includes(name.toLowerCase())))].slice(0, 3);
+  async function upload(event) {
+    event.preventDefault(); if (!file) return;
+    setUploading(true); setMessage('');
+    try {
+      const body = new FormData(); body.append('role', role); body.append('file', file);
+      await apiJson(`/api/factory/ideas/${idea.id}/artwork`, { method: 'POST', body });
+      setMessage('Artwork saved for the next render. Existing videos are unchanged.');
+    } catch (error) { setMessage(error.detail || 'Could not save artwork.'); }
+    finally { setUploading(false); }
+  }
+  return <form onSubmit={upload} className="rounded-xl border border-rule bg-paper2 p-4 space-y-3">
+    <div><h4 className="text-sm text-ink font-semibold">Story artwork</h4><p className="text-sm text-muted mt-1">Optionally add an image made in Google Flow. Missing images are generated with Cloudflare.</p></div>
+    <label className="block text-sm text-ink">Use image for<select className="input-field w-full mt-1" value={role} onChange={e => setRole(e.target.value)}><option value="cutaway">Establishing shot</option>{speakers.map((speaker, index) => <option key={speaker} value={`speaker-${index + 1}`}>{speaker}</option>)}</select></label>
+    <label className="block text-sm text-ink">Image file<input type="file" accept="image/png,image/jpeg,image/webp" className="block w-full mt-2 text-sm" onChange={e => setFile(e.target.files?.[0] || null)} /></label>
+    <button className="btn-ghost px-3 py-2" disabled={!file || uploading || idea.render_status === 'processing'}>{uploading ? 'Saving…' : 'Save artwork'}</button>
+    {message && <p role="status" className="text-sm text-muted">{message}</p>}
+  </form>;
+}
+
+function ScriptEditor({ idea, busy, act, youtubeConnected, instagramConnected, motionComic }) {
   const [draft, setDraft] = useState(idea.script || '');
   const changed = draft.trim() !== (idea.script || '');
   return <div className="space-y-2 pt-2">
@@ -208,6 +241,7 @@ function ScriptEditor({ idea, busy, act, youtubeConnected, instagramConnected })
       onClick={() => { if (!idea.script || window.confirm('Replace this script with a new draft?')) act(idea, 'generate'); }}>
       {idea.script ? 'Generate a new draft' : 'Generate script'}
     </button>
+    {motionComic && idea.script && !changed && <StoryArtwork key={`${idea.id}-${idea.script_revision}`} idea={idea} />}
     {idea.script_status === 'approved' && idea.status === 'approved' && <div className="space-y-2 pt-2">
       <p className="text-sm text-muted">Render an illustrated draft using this project’s voice settings.</p>
       <button type="button" className="btn-ghost px-3 py-2" disabled={busy || changed || idea.render_status === 'processing'} onClick={() => act(idea, 'render')}>Render skit</button>
@@ -244,6 +278,8 @@ export default function ContentFactory() {
   const [name, setName] = useState('');
   const [type, setType] = useState('workplace_skits');
   const [creativeDirection, setCreativeDirection] = useState('');
+  const [newVisualStyle, setNewVisualStyle] = useState('illustrated');
+  const [newLanguage, setNewLanguage] = useState('en');
   const [ideas, setIdeas] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -309,8 +345,8 @@ export default function ContentFactory() {
     event.preventDefault(); setBusy(true); setError('');
     try {
       const created = await apiJson('/api/factory/channels', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, content_type: type, style: creativeDirection }) });
-      setName(''); setCreativeDirection(''); setShowCreate(false); openProject(created.id); await refresh();
+        body: JSON.stringify({ name, content_type: type, style: creativeDirection, language: type === 'gaming_clips' ? 'en' : newLanguage, visual_style: type === 'mystery_stories' ? newVisualStyle : 'illustrated' }) });
+      setName(''); setCreativeDirection(''); setNewVisualStyle('illustrated'); setNewLanguage('en'); setShowCreate(false); openProject(created.id); await refresh();
     } catch (e) { setError(e.detail || 'Could not create channel.'); }
     finally { setBusy(false); }
   }
@@ -394,6 +430,8 @@ export default function ContentFactory() {
         <div><h2 className="font-display text-xl text-ink">Create a project</h2><p className="text-sm text-muted mt-1">Organize stories, voices and publishing for one channel.</p></div>
         <div className="grid sm:grid-cols-2 gap-4"><label className="text-sm text-ink space-y-2"><span className="block">Project name</span><input className="input-field w-full" value={name} onChange={e => setName(e.target.value)} maxLength={100} placeholder="e.g. Workplace stories" required /></label>
           <label className="text-sm text-ink space-y-2"><span className="block">Content type</span><select className="input-field w-full" value={type} onChange={e => setType(e.target.value)}>{Object.entries(types).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
+        {type !== 'gaming_clips' && <label className="block text-sm text-ink space-y-2"><span className="block">Video language</span><select className="input-field w-full" value={newLanguage} onChange={e => setNewLanguage(e.target.value)}><option value="en">English</option><option value="hi">Hindi</option></select></label>}
+        {type === 'mystery_stories' && <div className="space-y-2"><label htmlFor="project-visual-style" className="block text-sm text-ink">Visual style</label><select id="project-visual-style" className="input-field w-full" value={newVisualStyle} onChange={e => setNewVisualStyle(e.target.value)}><option value="illustrated">Classic illustrated</option><option value="motion_comic">Cinematic motion comic</option></select><p className="text-sm text-muted">Motion comic generates artwork using a Cloudflare Workers AI account. The free plan has daily limits.</p></div>}
         <div className="space-y-2"><label htmlFor="project-creative-direction" className="block text-sm text-ink">What kind of videos do you want to create? <span className="text-muted">(optional)</span></label>
           <textarea id="project-creative-direction" className="input-field w-full" rows={4} maxLength={2000} value={creativeDirection} onChange={e => setCreativeDirection(e.target.value)} placeholder={type === 'workplace_skits' ? 'e.g. Funny office conversations about difficult managers, with dry humor and a surprise ending.' : type === 'mystery_stories' ? 'e.g. Fictional mysteries with a curious opening, hidden clues and a surprising reveal.' : 'e.g. Fast-paced gaming highlights with funny reactions and memorable missions.'}/>
           <p className="text-sm text-muted">{type !== 'gaming_clips' ? 'Used when generating ideas and scripts. You can change this later in project settings.' : 'Saved with your project for reference. Gaming clip selection does not yet use this description.'}</p></div>
@@ -422,7 +460,7 @@ export default function ContentFactory() {
       </header>
       <nav aria-label="Project sections" className="flex gap-1 border-b border-rule overflow-x-auto">{[['drafts', <LayoutGrid size={16}/>, 'Production'], ['performance', <ListVideo size={16}/>, 'Performance'], ['settings', <Settings2 size={16}/>, 'Settings & accounts'], ['voices', <Clapperboard size={16}/>, 'Voices']].map(([id, icon, label]) => <button type="button" key={id} onClick={() => openView(id)} aria-current={view === id ? 'page' : undefined} className={`inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-3.5 text-[13px] sm:text-sm whitespace-nowrap border-b-2 transition-colors ${view === id ? 'border-brass text-ink' : 'border-transparent text-muted hover:text-ink'}`}>{icon}{label}</button>)}</nav>
       {view === 'performance' && <Performance key={selected.id} channel={selected} />}
-      {view === 'settings' && <div className="max-w-3xl card p-6 sm:p-8"><ProjectSettings key={selected.id} channel={selected} busy={busy} save={saveSettings} disconnectAccount={disconnectAccount} retryProduction={retryProduction} /></div>}
+      {view === 'settings' && <div className="max-w-4xl"><ProjectSettings key={selected.id} channel={selected} busy={busy} save={saveSettings} disconnectAccount={disconnectAccount} retryProduction={retryProduction} /></div>}
       {view === 'voices' && <div className="max-w-3xl card p-6 sm:p-8"><VoiceSettings key={selected.id} channel={selected} busy={busy} save={saveVoice} /></div>}
       {view === 'drafts' && <div className="space-y-7">
         {selected.auto_production.status === 'failed' && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger"><span>{selected.auto_production.error || 'Automatic production stopped.'}</span><button type="button" className="btn-ghost px-3 py-2" disabled={busy} onClick={() => retryProduction(selected.id)}>Retry production</button></div>}
@@ -434,7 +472,7 @@ export default function ContentFactory() {
             {visibleIdeas.length === 0 && <div className="card p-9 text-center"><ListVideo className="mx-auto text-muted" size={24}/><p className="text-ink font-medium mt-3">{selected.ideas.length ? 'No stories in this stage' : 'No stories yet'}</p><p className="text-sm text-muted mt-1">{selected.ideas.length ? 'Choose another stage to see more.' : 'Add an idea or generate a few to get started.'}</p></div>}
             <div className="space-y-3">{visibleIdeas.map((idea, index) => <details key={idea.id} className="card group overflow-hidden"><summary className="cursor-pointer list-none p-5 flex gap-4 items-start"><span className="relative w-12 h-16 shrink-0 rounded-lg bg-paper3 text-brass grid place-items-center overflow-hidden"><Film size={18}/>{idea.video_ready === 1 && <video aria-hidden="true" muted preload="metadata" className="absolute inset-0 w-full h-full object-cover" src={`/api/factory/ideas/${idea.id}/video?inline=true`} onError={e => { e.currentTarget.style.display = 'none'; }}/>}</span><span className="flex-1 min-w-0"><span className="block text-ink font-medium leading-relaxed break-words">{idea.idea}</span><span className="inline-flex flex-wrap items-center gap-2 text-xs text-muted mt-2"><span>{storyLabel(idea)}</span><span aria-hidden="true">·</span><span>{stages.find(stage => stage.id === storyStage(idea))?.label}</span>{idea.youtube_publication_status === 'published' && <Youtube size={14}/>}</span></span><span aria-hidden="true" className="text-muted text-xl group-open:rotate-45 transition-transform">+</span><span className="sr-only">Open story {index + 1}</span></summary>
               <div className="border-t border-rule p-5 space-y-3"><div className="flex flex-wrap gap-2">{idea.status !== 'approved' && <button type="button" className="btn-ghost px-3 py-2" disabled={busy} onClick={() => review(idea.id, 'approved')}>Approve idea</button>}{idea.status !== 'rejected' && <button type="button" className="btn-quiet px-3 py-2" disabled={busy} onClick={() => review(idea.id, 'rejected')}>Reject</button>}{idea.status !== 'needs_review' && <button type="button" className="btn-quiet px-3 py-2" disabled={busy} onClick={() => review(idea.id, 'needs_review')}>Move to review</button>}</div>
-                {selected.content_type !== 'gaming_clips' && <ScriptEditor key={`${idea.id}-${idea.script_revision || 0}`} idea={idea} busy={busy} act={scriptAction} youtubeConnected={selected.connections.youtube.connected} instagramConnected={selected.connections.instagram.connected} />}</div></details>)}</div>
+                {selected.content_type !== 'gaming_clips' && <ScriptEditor motionComic={selected.content_type === 'mystery_stories' && selected.settings.visual_style === 'motion_comic'} key={`${idea.id}-${idea.script_revision || 0}`} idea={idea} busy={busy} act={scriptAction} youtubeConnected={selected.connections.youtube.connected} instagramConnected={selected.connections.instagram.connected} />}</div></details>)}</div>
           </div>
           <aside className="space-y-4"><form onSubmit={e => submitIdea(e, selected.id)} className="card p-5 space-y-3"><div className="flex items-center gap-2 text-brass"><Plus size={17}/><h2 className="text-sm font-semibold text-ink">Add a story idea</h2></div><label htmlFor={`idea-${selected.id}`} className="sr-only">Describe your idea</label><textarea id={`idea-${selected.id}`} className="input-field w-full" rows={4} maxLength={2000} required value={ideas[selected.id] || ''} onChange={e => setIdeas(old => ({ ...old, [selected.id]: e.target.value }))} placeholder="Describe a moment, topic or story…"/><button className="btn-ghost w-full px-4 py-2" disabled={busy}>Add idea <ArrowRight size={15}/></button></form>
             <div className="rounded-xl border border-rule bg-paper2 p-5"><p className="text-xs font-mono uppercase tracking-[0.14em] text-muted">Project at a glance</p><dl className="mt-4 space-y-3 text-sm"><div className="flex justify-between gap-3"><dt className="text-muted">Publishing</dt><dd className="text-ink text-right">{selected.settings.publishing_mode === 'automatic' ? 'Automatic' : 'Manual'}</dd></div><div className="flex justify-between gap-3"><dt className="text-muted">Daily target</dt><dd className="text-ink">{selected.settings.daily_target} / day</dd></div><div className="flex justify-between gap-3"><dt className="text-muted">Accounts</dt><dd className="text-ink">{connectedCount(selected)} connected</dd></div></dl><button type="button" className="text-brass text-sm mt-5 hover:underline" onClick={() => openView('settings')}>Manage project settings →</button></div>

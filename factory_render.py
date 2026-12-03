@@ -1,5 +1,6 @@
 """Low-resource, offline illustrated skit renderer for the owner workspace."""
 import re
+import os
 import array
 import hashlib
 import shutil
@@ -10,7 +11,7 @@ import tempfile
 import wave
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, features
 
 MAX_LINES = 16
 MAX_LINE_LENGTH = 150
@@ -86,7 +87,7 @@ def dialogue_lines(script):
 
 
 def _font(size):
-    for path in ('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf', '/System/Library/Fonts/Helvetica.ttc'):
+    for path in ('/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf', '/System/Library/Fonts/Supplemental/Devanagari Sangam MN.ttc', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf', '/System/Library/Fonts/Helvetica.ttc'):
         try:
             return ImageFont.truetype(path, size)
         except OSError:
@@ -239,26 +240,123 @@ def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mo
         draw.ellipse((x-2, y, x+2, y+4), fill='#f0e5d5')
 
 
-def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=False, blink=False, cast=None, mouth_shape=None, shot="wide", emotion="neutral", content_type="workplace_skits"):
-    image = Image.new('RGB', (720, 1280))
-    d = ImageDraw.Draw(image)
-    (_draw_mystery if content_type == 'mystery_stories' else _draw_office)(d)
-    # Show only the character whose dialogue is being heard. Avoid inventing
-    # seated locations or showing a listener speaking during reaction cuts.
-    center = 360
-    profile = int.from_bytes(hashlib.sha256(speaker.casefold().encode()).digest()[:2], 'big')
-    _character(d, center, profile, True, mouth_open, gesture, blink,
-               mouth_shape=mouth_shape, emotion=emotion)
-    label = speaker.strip()[:18].upper()
-    bbox = d.textbbox((0, 0), label, font=_font(17))
-    width = min(216, max(70, bbox[2] + 28))
-    _rounded(d, (center-width//2, 263, center+width//2, 294), 13, '#273b4b')
-    d.text((center-width//2+14, 269), label, font=_font(17), fill='#ffffff')
-    # Alternate framing sizes while keeping the speaker centered in every shot.
-    if shot == 'close':
-        image = image.resize((1116, 1984), Image.Resampling.LANCZOS).crop((198, 105, 918, 1385))
+def _voice_for_speaker(voice_settings, speaker_index):
+    if not voice_settings or voice_settings.get('provider') not in {'kokoro', 'google', 'mithi'}:
+        return None
+    return voice_settings.get('voice_one' if speaker_index % 2 == 0 else 'voice_two')
+
+
+def _voice_presentation(voice_settings, speaker_index):
+    voice = _voice_for_speaker(voice_settings, speaker_index) or ''
+    if voice.startswith(('af_', 'bf_')) or voice in {'charvi', 'ahana', 'vaidehi', 'malini', 'jahnavi', 'en-US-Neural2-C', 'en-US-Neural2-F', 'hi-IN-Neural2-A', 'hi-IN-Neural2-D'}:
+        return 'woman'
+    if voice.startswith(('am_', 'bm_')) or voice in {'satvik', 'anirban', 'nakul', 'vasant', 'siddhant', 'en-US-Neural2-D', 'en-US-Neural2-J', 'hi-IN-Neural2-B', 'hi-IN-Neural2-C'}:
+        return 'man'
+    return 'person'
+
+
+def _artwork_folder(script, voice_settings):
+    # Artwork is tied to both story and selected voice presentation. Changing
+    # either must not reuse images made for a different voice assignment.
+    voices = [_voice_presentation(voice_settings, index) for index in range(3)]
+    key = json.dumps({'script': script, 'voices': voices}, ensure_ascii=False, sort_keys=True)
+    return 'artwork-' + hashlib.sha256(key.encode('utf-8')).hexdigest()[:20]
+
+
+def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None):
+    """Generate and retain a small story-specific set; retries reuse completed images."""
+    import base64
+    import binascii
+    import io
+    import httpx
+    account = (credentials or {}).get('account_id', '').strip()
+    token = (credentials or {}).get('api_token', '').strip()
+    if len(cast) > 3:
+        raise RenderQualityError('Motion comic supports up to three speakers per story.')
+    art_dir.mkdir(parents=True, exist_ok=True)
+    # The Drive scope covers files created by this app; restore these before
+    # spending new image-generation quota after a local storage loss.
+    if art_dir.parent.parent.name == 'factory':
+        library_root = art_dir.parents[2]
+        if (library_root / '.drive-connection.json').is_file() and any(not (art_dir / f'comic-{i}.jpg').is_file() for i in range(len(cast) + 1)):
+            from drive_archive import DriveArchive
+            try:
+                DriveArchive(library_root).restore_artwork([art_dir / f'comic-{i}.jpg' for i in range(len(cast) + 1)])
+            except Exception as exc:
+                raise RenderQualityError('Could not check saved artwork in Google Drive. Reconnect Drive and retry.') from exc
+    artwork = {}
+    endpoint = f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell'
+    with httpx.Client(timeout=httpx.Timeout(120, connect=20), follow_redirects=False) as http:
+        for speaker, index in [*cast, (None, len(cast))]:
+            path = art_dir / f'comic-{index}.jpg'
+            if not path.is_file():
+                if not account or not token or not re.fullmatch(r'[0-9a-fA-F]{32}', account):
+                    raise RenderQualityError('Add a Cloudflare account ID and Workers AI API token to use motion comics.')
+                # Never give the image model dialogue or the title: it tends to
+                # reproduce them as misspelled text in the final artwork.
+                scene_terms = [term for term in ('office', 'telephone', 'phone', 'hotel', 'train', 'library',
+                               'hospital', 'forest', 'house', 'door', 'window', 'key', 'letter', 'clock',
+                               'computer', 'apartment', 'station', 'rain', 'night') if term in script.lower()]
+                setting = ', '.join(scene_terms[:5]) or 'an atmospheric interior at night'
+                prompt = ("Cinematic illustrated animation film still, moody mystery, rich detail, "
+                          "dramatic amber and midnight blue lighting, vertical portrait framing. "
+                          + ((f"One adult {_voice_presentation(voice_settings, index)}, expressive close-up, no other people. ") if speaker else
+                             "Close-up of an important object in the setting, no people. ")
+                          + f"Setting elements: {setting}. "
+                          + "A single full-bleed image, no text, no letters, no numbers, no subtitles, no logos, no borders.")[:2048]
+                try:
+                    response = http.post(endpoint, headers={'Authorization': 'Bearer ' + token}, json={'prompt': prompt, 'steps': 4})
+                    if response.status_code == 429:
+                        raise RenderQualityError('Cloudflare image quota or rate limit reached. Wait for the allowance to reset, then retry.')
+                    if response.status_code in (401, 403):
+                        raise RenderQualityError('Cloudflare image access was denied. Check your account ID, API token and Workers AI access.')
+                    response.raise_for_status()
+                    payload = response.json()
+                    encoded = (payload.get('result') or {}).get('image')
+                    if not payload.get('success') or not encoded or len(encoded) > 24 * 1024 * 1024:
+                        raise ValueError('Invalid image response')
+                    raw = base64.b64decode(encoded, validate=True)
+                    with Image.open(io.BytesIO(raw)) as image:
+                        image.load()
+                        normalized = ImageOps.fit(image.convert('RGB'), (864, 1536), method=Image.Resampling.LANCZOS)
+                        temp_path = path.with_suffix('.tmp')
+                        normalized.save(temp_path, format='JPEG', quality=90)
+                        temp_path.replace(path)
+                except RenderQualityError:
+                    raise
+                except (httpx.HTTPError, ValueError, KeyError, TypeError, binascii.Error, OSError) as exc:
+                    raise RenderQualityError('Cloudflare could not generate artwork. Check the connection and try again.') from exc
+            artwork[speaker.lower() if speaker else '__cutaway__'] = path
+    return artwork
+
+
+def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=False, blink=False, cast=None, mouth_shape=None, shot="wide", emotion="neutral", content_type="workplace_skits", artwork=None, motion_phase=0):
+    if artwork:
+        with Image.open(artwork) as source:
+            x = 40 + motion_phase * 3
+            y = 35 + motion_phase * 3
+            image = source.crop((x, y, x + 720, y + 1280))
+        image = ImageEnhance.Brightness(image).enhance(.77)
     else:
-        image = image.resize((864, 1536), Image.Resampling.LANCZOS).crop((72, 0, 792, 1280))
+        image = Image.new('RGB', (720, 1280))
+        d = ImageDraw.Draw(image)
+        (_draw_mystery if content_type == 'mystery_stories' else _draw_office)(d)
+        # Show only the character whose dialogue is being heard. Avoid inventing
+        # seated locations or showing a listener speaking during reaction cuts.
+        center = 360
+        profile = int.from_bytes(hashlib.sha256(speaker.casefold().encode()).digest()[:2], 'big')
+        _character(d, center, profile, True, mouth_open, gesture, blink,
+                   mouth_shape=mouth_shape, emotion=emotion)
+        label = speaker.strip()[:18].upper()
+        bbox = d.textbbox((0, 0), label, font=_font(17))
+        width = min(216, max(70, bbox[2] + 28))
+        _rounded(d, (center-width//2, 263, center+width//2, 294), 13, '#273b4b')
+        d.text((center-width//2+14, 269), label, font=_font(17), fill='#ffffff')
+        # Alternate framing sizes while keeping the speaker centered in every shot.
+        if shot == 'close':
+            image = image.resize((1116, 1984), Image.Resampling.LANCZOS).crop((198, 105, 918, 1385))
+        else:
+            image = image.resize((864, 1536), Image.Resampling.LANCZOS).crop((72, 0, 792, 1280))
     d = ImageDraw.Draw(image)
     # Reserve the top, bottom and right edge for platform interface overlays.
     _rounded(d, (72, 150, 594, 239), 14, '#233343')
@@ -288,6 +386,73 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
     inset = image.resize((612, 1088), Image.Resampling.LANCZOS)
     background.paste(inset, ((720 - inset.width) // 2, (1280 - inset.height) // 2))
     background.save(path)
+
+def _comic_caption_overlay(path, title, speaker, caption):
+    """Keep the text fixed while the image behind it moves."""
+    image = Image.new('RGBA', (720, 1280), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    _rounded(draw, (72, 150, 594, 239), 14, (12, 19, 28, 220))
+    draw.text((92, 164), 'MYSTERY / FICTION', font=_font(18), fill='#e6bb77')
+    title_font = _font(29)
+    label = title.strip()
+    while label and draw.textlength(label, font=title_font) > 475:
+        label = label[:-1]
+    draw.text((92, 190), label, font=title_font, fill='white')
+    font = _font(CAPTION_FONT_SIZE)
+    lines = _wrap_caption(caption, draw, font)
+    top = 949 - (len(lines) * 54 + 45)
+    _rounded(draw, (93, top, 573, 949), 15, (12, 19, 28, 220))
+    draw.text((115, top + 8), speaker.upper()[:18], font=_font(18), fill='#e6bb77')
+    for number, line in enumerate(lines):
+        width = draw.textlength(line, font=font)
+        draw.text((333 - width / 2, top + 32 + number * 54), line, font=font, fill='white')
+    image.save(path)
+
+
+def _render_comic_segment(ffmpeg, temp, index, speaker, title, captions, caption_positions, wav, artwork, output):
+    with wave.open(str(wav), 'rb') as voice:
+        duration = voice.getnframes() / voice.getframerate() + .125
+    fps = 24
+    frame_total = max(1, round(duration * fps))
+    sources = [artwork[speaker.lower()]]
+    has_cutaway = index == 0 and '__cutaway__' in artwork
+    if has_cutaway:
+        sources.append(artwork['__cutaway__'])
+    overlays = []
+    for caption_index, caption in enumerate(captions):
+        overlay = temp / f'{index}-caption-{caption_index}.png'
+        _comic_caption_overlay(overlay, title, speaker, caption)
+        overlays.append(overlay)
+    command = [ffmpeg, '-v', 'error', '-y']
+    for source in sources:
+        command += ['-loop', '1', '-framerate', str(fps), '-i', str(source)]
+    for overlay in overlays:
+        command += ['-loop', '1', '-framerate', str(fps), '-i', str(overlay)]
+    audio_input = len(sources) + len(overlays)
+    command += ['-i', str(wav)]
+    # FFmpeg performs the subpixel zoom at output frame rate; captions are
+    # composited afterwards, so their size and position do not change.
+    zoom = f"zoompan=z='1.00+0.10*on/{frame_total}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=720x1280:fps={fps}"
+    filters = [f'[0:v]{zoom}[base]']
+    current = 'base'
+    if has_cutaway:
+        filters += [f'[1:v]{zoom}[cut]', f"[base][cut]overlay=enable='lt(t,{duration * .42:.4f})'[scene]"]
+        current = 'scene'
+    for j in range(len(overlays)):
+        positions = [n for n, value in enumerate(caption_positions) if value == j]
+        if not positions:
+            continue
+        start, end = positions[0] * .125, min(duration, (positions[-1] + 1) * .125)
+        label = f'caption{j}'
+        filters.append(f"[{current}][{len(sources) + j}:v]overlay=enable='between(t,{start:.4f},{end:.4f})'[{label}]")
+        current = label
+    command += ['-filter_complex', ';'.join(filters), '-map', f'[{current}]', '-map', f'{audio_input}:a:0',
+                '-t', f'{duration:.4f}', '-r', str(fps), '-c:v', 'libx264', '-preset', 'ultrafast',
+                '-threads', '1', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+                '-af', 'adenorm,loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=0.125',
+                '-ar', '24000', '-movflags', '+faststart', str(output)]
+    subprocess.run(command, check=True, timeout=240, capture_output=True)
+
 
 def _caption_chunks(text, limit=35):
     """Keep captions short enough to read on a vertical screen."""
@@ -394,8 +559,13 @@ def _line_emotions(script):
             emotions.append(direction.group(1).lower() if direction else 'neutral')
     return emotions
 
-def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='ffmpeg', voice_settings=None, content_type='workplace_skits'):
+def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='ffmpeg', voice_settings=None, content_type='workplace_skits', visual_style='illustrated', image_credentials=None):
     lines = dialogue_lines(script)
+    if re.search(r'[\u0900-\u097f]', script):
+        if not features.check_feature('raqm'):
+            raise RenderQualityError('Hindi captions require Pillow with RAQM text shaping. Install RAQM support before rendering.')
+        if not any(Path(p).is_file() for p in ('/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf', '/System/Library/Fonts/Supplemental/Devanagari Sangam MN.ttc')):
+            raise RenderQualityError('Hindi captions require a Devanagari font. Install Noto Sans Devanagari before rendering.')
     emotions = _line_emotions(script)
     title_match = re.search(r'^\s*Title:\s*(.+)$', script, re.IGNORECASE | re.MULTILINE)
     title = title_match.group(1).strip().strip('"') if title_match else 'Office moments'
@@ -410,30 +580,34 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
             if key not in speakers:
                 speakers[key] = len(speakers)
                 cast.append((speaker, speakers[key]))
+        if visual_style not in {'illustrated', 'motion_comic'} or (visual_style == 'motion_comic' and content_type != 'mystery_stories'):
+            raise RenderQualityError('Unsupported visual style for this project.')
+        art_dir = output.parent / _artwork_folder(script, voice_settings)
+        artwork = _generate_comic_art(script, cast, image_credentials, art_dir, voice_settings) if visual_style == 'motion_comic' else {}
         segments = []
-        if voice_settings and voice_settings['provider'] == 'kokoro':
+        if voice_settings and voice_settings['provider'] in {'kokoro', 'mithi'}:
             import factory_tts
             voice_by_speaker = {}
             requests = []
             for idx, (speaker, text) in enumerate(lines):
                 speaker_id = voice_by_speaker.setdefault(speaker.lower(), len(voice_by_speaker))
-                voice = voice_settings['voice_one'] if speaker_id % 2 == 0 else voice_settings['voice_two']
-                if voice not in factory_tts.KOKORO_VOICES:
-                    raise factory_tts.SpeechError('Invalid Kokoro voice.')
+                voice = _voice_for_speaker(voice_settings, speaker_id)
+                if voice not in (factory_tts.MITHI_VOICES if voice_settings['provider'] == 'mithi' else factory_tts.KOKORO_VOICES):
+                    raise factory_tts.SpeechError('Invalid voice selection.')
                 requests.append({'text': text, 'voice': voice, 'path': str(temp / f'{idx}.wav')})
             try:
-                subprocess.run([sys.executable, str(Path(__file__).with_name('factory_kokoro.py'))],
+                subprocess.run([os.environ.get('MITHI_PYTHON', '/opt/mithi/bin/python' if Path('/opt/mithi/bin/python').is_file() else sys.executable) if voice_settings['provider'] == 'mithi' else sys.executable, str(Path(__file__).with_name('factory_mithi.py' if voice_settings['provider'] == 'mithi' else 'factory_kokoro.py'))],
                                input=json.dumps(requests).encode(), check=True, timeout=600, capture_output=True)
             except (subprocess.SubprocessError, OSError) as exc:
-                raise factory_tts.SpeechError('Kokoro voice generation failed. Check the model installation and server memory.') from exc
+                raise factory_tts.SpeechError(f"{'Mithi' if voice_settings['provider'] == 'mithi' else 'Kokoro'} voice generation failed. Check the model installation and server memory.") from exc
         for idx, (speaker, text) in enumerate(lines):
             speaker_id = speakers.setdefault(speaker.lower(), len(speakers))
             wav, segment = temp / f'{idx}.wav', temp / f'{idx}.mp4'
             if voice_settings and voice_settings['provider'] == 'google':
                 import factory_tts
-                voice = voice_settings['voice_one'] if speaker_id % 2 == 0 else voice_settings['voice_two']
+                voice = _voice_for_speaker(voice_settings, speaker_id)
                 factory_tts.synthesize(text, wav, voice)
-            elif not voice_settings or voice_settings['provider'] != 'kokoro':
+            elif not voice_settings or voice_settings['provider'] not in {'kokoro', 'mithi'}:
                 subprocess.run([speech_command, '-s', '155', '-p', str(40 + (speaker_id % 4) * 12),
                                 '-w', str(wav)], input=text.encode('utf-8'), check=True, timeout=60, capture_output=True)
             _validate_speech(wav)
@@ -448,6 +622,11 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
             # abrupt voice cuts. Both streams receive the same added length.
             poses.append(0)
             caption_positions.append(len(captions) - 1)
+            if artwork:
+                _render_comic_segment(ffmpeg_command, temp, idx, speaker, title, captions,
+                                      caption_positions, wav, artwork, segment)
+                segments.append(segment)
+                continue
             manifest = temp / f'{idx}-poses.txt'
             frame_names = []
             rendered = {}
@@ -457,12 +636,14 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                 blink = n % 23 == 11
                 # Establish the scene before alternating speaker-focused shots.
                 shot = 'wide' if idx % 3 == 0 else 'close'
-                key = (caption_index, mouth, gesture, blink, shot)
+                phase = min(15, n * 16 // max(1, len(poses))) if artwork else 0
+                key = (caption_index, mouth if not artwork else 0, gesture if not artwork else False, blink if not artwork else False, shot, phase, bool(artwork and idx == 0 and n < len(poses) // 2))
                 if key not in rendered:
                     frame = temp / f'{idx}-frame-{len(rendered)}.png'
                     _draw_frame(frame, title, speaker, captions[caption_index], speaker_id,
                                 mouth_shape=mouth, gesture=gesture, blink=blink, cast=cast,
-                                shot=shot, emotion=emotions[idx], content_type=content_type)
+                                shot=shot, emotion=emotions[idx], content_type=content_type,
+                                artwork=artwork.get('__cutaway__') if artwork and idx == 0 and n < len(poses) // 2 else artwork.get(speaker.lower()), motion_phase=phase)
                     rendered[key] = frame.name
                 frame_names.append(rendered[key])
             manifest.write_text(''.join(f"file '{name}'\nduration 0.125\n" for name in frame_names) +
@@ -480,4 +661,15 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                         '-i', str(manifest), '-c', 'copy', '-movflags', '+faststart', str(complete)],
                        check=True, timeout=120, capture_output=True)
         _validate_video(complete)
+        if visual_style == 'motion_comic':
+            # A quiet generated drone adds atmosphere without external music rights.
+            mixed = temp / 'complete-with-ambience.mp4'
+            subprocess.run([ffmpeg_command, '-v', 'error', '-y', '-i', str(complete),
+                            '-f', 'lavfi', '-i', 'sine=frequency=58:sample_rate=24000',
+                            '-filter_complex', '[1:a]volume=0.09[bed];[0:a][bed]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]',
+                            '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac',
+                            '-shortest', '-movflags', '+faststart', str(mixed)],
+                           check=True, timeout=120, capture_output=True)
+            _validate_video(mixed)
+            complete = mixed
         complete.replace(output)

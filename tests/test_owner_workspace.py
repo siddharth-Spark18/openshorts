@@ -236,7 +236,7 @@ def test_project_settings_are_private_persistent_and_used_for_scripts(tmp_path, 
     assert client.put(endpoint, json=settings).json() == settings
     jobs_db.init_db()
     projects = {p['id']: p for p in client.get('/api/factory/channels').json()['channels']}
-    assert projects[first['id']]['settings'] == settings
+    assert projects[first['id']]['settings'] == {**settings, 'visual_style': 'illustrated', 'language': 'en'}
     assert projects[second['id']]['settings']['publishing_mode'] == 'manual'
     idea = client.post(f"/api/factory/channels/{first['id']}/ideas", json={'idea': 'A meeting'}).json()
     client.patch(f"/api/factory/ideas/{idea['id']}", json={'status': 'approved'})
@@ -414,7 +414,7 @@ def test_project_creation_saves_direction_for_idea_and_script_generation(tmp_pat
     assert response.status_code == 201
     channel_id = response.json()['id']
     settings = client.get('/api/factory/channels').json()['channels'][0]['settings']
-    assert settings == {'style': 'Dry office humor', 'daily_target': 1, 'publishing_mode': 'manual'}
+    assert settings == {'style': 'Dry office humor', 'daily_target': 1, 'publishing_mode': 'manual', 'visual_style': 'illustrated', 'language': 'en'}
     generated = client.post(f'/api/factory/channels/{channel_id}/ideas/generate', json={'count': 1})
     assert generated.status_code == 201
     assert captured == ['Dry office humor']

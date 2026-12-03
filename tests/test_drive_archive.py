@@ -78,3 +78,46 @@ def test_matching_uploaded_file_is_reused_after_lost_response(tmp_path):
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         DriveArchive(tmp_path)._sync_job(client, {}, "folder_id", job / "index.json")
     assert json.loads((job / ".drive-receipts.json").read_text())["job-0"]["id"] == "existing"
+
+
+def test_artwork_is_verified_and_reused(tmp_path):
+    art = tmp_path / 'factory' / 'idea' / 'artwork-abc' / 'comic-0.jpg'
+    art.parent.mkdir(parents=True)
+    art.write_bytes(b'image bytes')
+    checksum = hashlib.md5(art.read_bytes()).hexdigest()
+    calls = []
+    def handler(request):
+        calls.append(request.method)
+        if request.method == 'GET' and request.url.path == '/drive/v3/files':
+            return httpx.Response(200, json={'files': []})
+        if request.method == 'POST':
+            return httpx.Response(200, headers={'location': 'https://upload.test/session'})
+        if request.method == 'PUT':
+            return httpx.Response(200, json={'id': 'image-id'})
+        return httpx.Response(200, json={'size': str(art.stat().st_size), 'md5Checksum': checksum})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        archive = DriveArchive(tmp_path)
+        archive._sync_artwork(client, {}, 'folder_id', art)
+        before = len(calls)
+        archive._sync_artwork(client, {}, 'folder_id', art)
+    assert len(calls) == before
+    assert art.read_bytes() == b'image bytes'
+
+
+def test_restore_artwork_checks_checksum_and_recovers_file(tmp_path, monkeypatch):
+    art = tmp_path / 'factory' / 'idea' / 'artwork-abc' / 'comic-0.jpg'
+    art.parent.mkdir(parents=True)
+    (tmp_path / '.drive-connection.json').write_text(json.dumps({'refresh_token': 'refresh', 'folder_id': 'folder_id'}))
+    monkeypatch.setenv('DRIVE_CLIENT_ID', 'client')
+    monkeypatch.setenv('DRIVE_CLIENT_SECRET', 'secret')
+    data = b'saved artwork'
+    def handler(request):
+        if request.method == 'POST':
+            return httpx.Response(200, json={'access_token': 'access'})
+        if request.url.path == '/drive/v3/files':
+            return httpx.Response(200, json={'files': [{'id': 'file', 'size': str(len(data)), 'md5Checksum': hashlib.md5(data).hexdigest()}]})
+        return httpx.Response(200, content=data)
+    real = httpx.Client
+    monkeypatch.setattr(httpx, 'Client', lambda **kwargs: real(transport=httpx.MockTransport(handler), **kwargs))
+    DriveArchive(tmp_path).restore_artwork([art])
+    assert art.read_bytes() == data

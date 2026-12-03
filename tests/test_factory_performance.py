@@ -108,3 +108,21 @@ def test_retention_requires_ownership_and_analytics_permission(tmp_path, monkeyp
     with pytest.raises(HTTPException) as wrong_project:
         asyncio.run(factory_performance.youtube_retention(tmp_path, uuid4(), idea, 1))
     assert wrong_project.value.status_code == 404
+
+
+def test_feedback_uses_watch_percentage_only_when_all_videos_have_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
+    jobs_db.init_db()
+    project = str(uuid4())
+    ideas = []
+    with jobs_db._conn() as con:
+        con.execute("INSERT INTO factory_channels VALUES (?,?,'mystery_stories',?)", (project, 'Mystery', '2026-01-01'))
+        for n, (likes, watched) in enumerate([(30, 10), (20, 90), (10, 80), (5, 70)]):
+            idea = str(uuid4()); ideas.append(idea)
+            con.execute("INSERT INTO factory_ideas VALUES (?,?,?,'approved',?,?)", (idea, project, f'Idea {n}', '2026-01-01', '2026-01-01'))
+            con.execute("INSERT INTO factory_publications VALUES (?,1,'youtube','published',?,NULL,?)", (idea, str(n), '2026-01-01'))
+            con.execute("INSERT INTO factory_performance_snapshots VALUES (?,1,'youtube',?,?)", (idea, json.dumps({'views': 100, 'likes': likes, 'comments': 0, 'average_percentage': watched}), jobs_db._utcnow()))
+    assert factory_performance.feedback(project)[0] == 'Idea 1'
+    with jobs_db._conn() as con:
+        con.execute("UPDATE factory_performance_snapshots SET metrics_json=? WHERE idea_id=?", (json.dumps({'views': 100, 'likes': 30, 'comments': 0}), ideas[0]))
+    assert factory_performance.feedback(project)[0] == 'Idea 0'

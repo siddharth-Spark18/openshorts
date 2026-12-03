@@ -156,7 +156,7 @@ async def fetch(root, channel_id):
 
 
 def feedback(channel_id):
-    """Select a few observed ideas using comparable YouTube engagement data."""
+    """Suggest previously engaging ideas; use watch data only when comparable."""
     with jobs_db._conn() as con:
         rows = con.execute("SELECT i.id,i.idea,s.metrics_json FROM factory_performance_snapshots s "
                            "JOIN factory_ideas i ON i.id=s.idea_id "
@@ -174,9 +174,25 @@ def feedback(channel_id):
                 continue
             seen.add(row['id'])
             engagement = (int(data['likes']) + int(data['comments'])) / views
-            eligible.append((engagement, row['idea']))
+            watch = data.get('average_percentage')
+            try:
+                watch = float(watch) if watch is not None else None
+                if watch is not None and not 0 <= watch <= 1000:
+                    watch = None
+            except (ValueError, TypeError):
+                watch = None
+            eligible.append((engagement, watch, row['idea']))
         except (ValueError, TypeError, json.JSONDecodeError):
             continue
     if len(eligible) < 3:
         return []
-    return [idea for _, idea in sorted(eligible, reverse=True)[:3]]
+    # Compare like with like: sparse Analytics data must never rank a video
+    # with missing watch data as if its watch percentage were zero.
+    if all(watch is not None for _, watch, _ in eligible):
+        ordered = []
+        for engagement, watch, idea in eligible:
+            engagement_rank = sum(other[0] < engagement for other in eligible) / max(1, len(eligible) - 1)
+            watch_rank = sum(other[1] < watch for other in eligible) / max(1, len(eligible) - 1)
+            ordered.append(((engagement_rank + watch_rank) / 2, engagement, idea))
+        return [idea for _, _, idea in sorted(ordered, reverse=True)[:3]]
+    return [idea for _, _, idea in sorted(eligible, key=lambda row: row[0], reverse=True)[:3]]

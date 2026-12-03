@@ -130,6 +130,14 @@ def init_db() -> None:
                     publishing_mode TEXT NOT NULL DEFAULT 'manual',
                     FOREIGN KEY(channel_id) REFERENCES factory_channels(id)
                 );
+                CREATE TABLE IF NOT EXISTS factory_project_languages (
+                    channel_id TEXT PRIMARY KEY, language TEXT NOT NULL DEFAULT 'en',
+                    FOREIGN KEY(channel_id) REFERENCES factory_channels(id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS factory_visual_styles (
+                    channel_id TEXT PRIMARY KEY, visual_style TEXT NOT NULL DEFAULT 'illustrated',
+                    FOREIGN KEY(channel_id) REFERENCES factory_channels(id) ON DELETE CASCADE
+                );
                 CREATE TABLE IF NOT EXISTS factory_project_schedule (
                     channel_id TEXT PRIMARY KEY, timezone TEXT NOT NULL, times_json TEXT NOT NULL,
                     FOREIGN KEY(channel_id) REFERENCES factory_channels(id)

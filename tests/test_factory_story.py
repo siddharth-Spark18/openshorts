@@ -84,3 +84,17 @@ def test_story_generation_stops_after_bounded_server_retries(monkeypatch):
     with pytest.raises(errors.ServerError):
         factory_story.generate_script('A staff meeting', 'key')
     assert len(calls) == 4 and closed == [True]
+
+
+def test_mystery_generation_requests_grounded_opening_and_resolved_clues(monkeypatch):
+    calls = []
+    def generate_content(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(text='Title: Mystery\nA: The door is open.\nB: It was locked.')
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content), close=lambda: None)
+    monkeypatch.setattr(factory_story.genai, 'Client', lambda **kwargs: client)
+    factory_story.generate_script('A locked room with a clue', 'key', content_type='mystery_stories')
+    prompt = calls[0]['contents']
+    assert 'first spoken line' in prompt
+    assert 'two distinct concrete clues' in prompt
+    assert 'resolution supported by those clues' in prompt
