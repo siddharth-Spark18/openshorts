@@ -30,7 +30,22 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install FFmpeg for media tests
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir -p media-tools
+          release=https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1
+          for tool in ffmpeg ffprobe; do
+            curl -fsSL --retry 3 --max-time 90 "$release/$tool-linux-x64.gz" -o "$tool.gz"
+          done
+          sha256sum --check <<'CHECKSUMS'
+          bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa  ffmpeg.gz
+          25d9b6ccb05e3d9de9e04e31e2506d8dd7f9f0418981965ac6df12e8d3afd067  ffprobe.gz
+          CHECKSUMS
+          for tool in ffmpeg ffprobe; do
+            gzip -dc "$tool.gz" > "media-tools/$tool"
+            chmod +x "media-tools/$tool"
+          done
+          echo "$RUNNER_TEMP/media-tools" >> "$GITHUB_PATH"
       # Everything the collected tests import at module level, WITHOUT the
       # heavy ML stack (torch/ultralytics/mediapipe/faster-whisper) — the
       # pipeline modules import those lazily behind their feature gates, and
