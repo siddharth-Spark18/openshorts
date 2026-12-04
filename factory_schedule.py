@@ -46,7 +46,28 @@ def reschedule_pending(con, channel_id, times, zone_name):
                     (cursor.isoformat(), jobs_db._utcnow(), channel_id, row['idea_id'], row['revision']))
 
 
-def schedule_approved(con, idea_id, revision):
+def first_uncovered(con, channel_id, times, zone_name, platforms=('youtube', 'instagram')):
+    if not platforms:
+        return None
+    marks = ','.join('?' for _ in platforms)
+    rows = con.execute(f"SELECT DISTINCT scheduled_at FROM factory_publish_queue WHERE channel_id=? "
+                       f"AND platform IN ({marks}) AND status IN ('pending','processing') AND scheduled_at>=?",
+                       (channel_id, *platforms, now_utc().isoformat()))
+    occupied = {datetime.fromisoformat(row[0]) for row in rows}
+    cursor = next_slot(now_utc(), times, zone_name)
+    while cursor in occupied:
+        cursor = next_slot(cursor, times, zone_name)
+    return cursor
+
+
+def hold_overdue_on_connect(channel_id, platform):
+    with jobs_db._conn() as con:
+        con.execute("UPDATE factory_publish_queue SET status='held',updated_at=? WHERE channel_id=? "
+                    "AND platform=? AND status='pending' AND scheduled_at<?",
+                    (jobs_db._utcnow(), str(channel_id), platform, now_utc().isoformat()))
+
+
+def schedule_approved(con, idea_id, revision, root=None):
     row = con.execute("SELECT i.channel_id,p.daily_target,p.publishing_mode FROM factory_ideas i "
                       "JOIN factory_project_settings p ON p.channel_id=i.channel_id WHERE i.id=?", (idea_id,)).fetchone()
     if not row or row['publishing_mode'] != 'automatic':
@@ -58,9 +79,13 @@ def schedule_approved(con, idea_id, revision):
         if existing_pair:
             paired_due = datetime.fromisoformat(existing_pair)
         else:
-            latest = con.execute("select max(scheduled_at) from factory_publish_queue where channel_id=? and status in ('pending','processing','published')", (row['channel_id'],)).fetchone()[0]
-            after = max(now_utc(), datetime.fromisoformat(latest)) if latest else now_utc()
-            paired_due = next_slot(after, json.loads(custom['times_json']), custom['timezone'])
+            platforms = ('youtube', 'instagram')
+            if root is not None:
+                platforms = [platform for platform, connected in (
+                    ('youtube', factory_youtube.read_connection(root, row['channel_id']).get('refresh_token')),
+                    ('instagram', factory_instagram.connection_active(factory_instagram.read_connection(root, row['channel_id']))))
+                    if connected] or platforms
+            paired_due = first_uncovered(con, row['channel_id'], json.loads(custom['times_json']), custom['timezone'], platforms)
     for platform in ('youtube', 'instagram'):
         if custom and con.execute("select 1 from factory_publications where idea_id=? and platform=? and status in ('published','preparing','uploading','uncertain')", (idea_id, platform)).fetchone():
             continue
@@ -71,7 +96,7 @@ def schedule_approved(con, idea_id, revision):
         existing = con.execute("SELECT status FROM factory_publish_queue WHERE idea_id=? AND revision=? AND platform=?", (idea_id, revision, platform)).fetchone()
         if existing and existing['status'] != 'cancelled':
             continue
-        latest = con.execute("SELECT MAX(scheduled_at) AS last FROM factory_publish_queue WHERE channel_id=? AND platform=? AND status IN ('pending','processing','published')", (row['channel_id'], platform)).fetchone()['last']
+        latest = con.execute("SELECT MAX(CASE WHEN status='published' THEN updated_at ELSE scheduled_at END) AS last FROM factory_publish_queue WHERE channel_id=? AND platform=? AND status IN ('pending','processing','published')", (row['channel_id'], platform)).fetchone()['last']
         due = paired_due if custom else now_utc()
         if latest and not custom:
             due = max(due, datetime.fromisoformat(latest) + timedelta(hours=24 / row['daily_target']))
@@ -95,7 +120,7 @@ async def process_next(app, library):
         for row in rows:
             connection = (factory_youtube.read_connection(library.root, row['channel_id']) if row['platform'] == 'youtube'
                           else factory_instagram.read_connection(library.root, row['channel_id']))
-            if not connection.get('refresh_token' if row['platform'] == 'youtube' else 'access_token'):
+            if not (connection.get('refresh_token') if row['platform'] == 'youtube' else factory_instagram.connection_active(connection)):
                 continue
             last = con.execute("SELECT MAX(updated_at) AS last FROM factory_publish_queue WHERE channel_id=? AND platform=? AND status='published'", (row['channel_id'], row['platform'])).fetchone()['last']
             if last and not row['schedule_timezone'] and datetime.fromisoformat(last) + timedelta(hours=24 / row['daily_target']) > now_utc():
@@ -120,7 +145,10 @@ async def process_next(app, library):
         await publisher(UUID(chosen['idea_id']), chosen['revision'])
         status, error = 'published', None
     except HTTPException as exc:
-        status, error = 'failed', str(exc.detail)
+        if exc.status_code == 503 and getattr(app.state, 'factory_deploy_paused', lambda: False)():
+            status, error = 'pending', None
+        else:
+            status, error = 'failed', str(exc.detail)
     except Exception:
         status, error = 'failed', 'Publishing was interrupted. Check the destination account.'
     with jobs_db._conn() as con:

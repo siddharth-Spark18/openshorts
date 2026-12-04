@@ -52,6 +52,10 @@ export default function JobHistory({ onOpen, onRetry }) {
           <p className="text-sm text-muted mt-1">{job.status} · {new Date(job.created_at).toLocaleString()}
             {job.clip_count != null && ` · ${job.clip_count} clips`}
           </p>
+          {job.profile && <details className="text-sm text-muted mt-2"><summary>Processing details</summary>
+            <p>Last stage · {job.profile.last_stage}{job.profile.peak_rss_kib != null && ` · Peak sampled memory ${Math.round(job.profile.peak_rss_kib / 1024)} MiB`}</p>
+            <p>{Object.entries(job.profile.seconds).map(([stage, seconds]) => `${stage} ${Math.round(seconds)}s`).join(' · ')}</p>
+          </details>}
           {!job.available && <p className="text-sm text-muted mt-1">{job.archived ? 'Saved clips are in Manage clips.' : job.status === 'failed' ? 'This job failed and its working files are unavailable.' : 'Working files are no longer available.'}</p>}
         </div>
         {job.retryable && <button className="btn-primary px-4 py-2" disabled={!!opening} onClick={() => retry(job.job_id)}>

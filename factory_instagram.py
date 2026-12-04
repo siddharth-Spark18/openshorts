@@ -174,6 +174,9 @@ def install(app, library):
         with jobs_db._conn() as con:
             if not con.execute('SELECT 1 FROM factory_channels WHERE id=?', (entry[2],)).fetchone():
                 raise HTTPException(404, 'Project no longer exists.')
+        if not connection_active(read_connection(library.root, entry[2])):
+            from factory_schedule import hold_overdue_on_connect
+            hold_overdue_on_connect(entry[2], 'instagram')
         write_connection(library.root, entry[2], result)
         return RedirectResponse(f'/#app?tab=factory&project={entry[2]}&view=settings', status_code=303)
 
@@ -198,6 +201,8 @@ def install(app, library):
 
     @app.post('/api/factory/ideas/{idea_id}/instagram/publish')
     async def publish(idea_id: UUID, expected_revision: int | None = None):
+        if getattr(app.state, 'factory_deploy_paused', lambda: False)():
+            raise HTTPException(503, 'Deployment in progress. Try again shortly.')
         with jobs_db._conn() as con:
             con.execute('BEGIN IMMEDIATE')
             row = con.execute("SELECT i.channel_id,i.idea,s.script,s.revision,c.content_type FROM factory_ideas i "
@@ -280,7 +285,7 @@ def install(app, library):
                 con.execute("UPDATE factory_publications SET status='published',remote_id=?,error=NULL,updated_at=? "
                             "WHERE idea_id=? AND revision=? AND platform='instagram'", (remote_id, jobs_db._utcnow(), str(idea_id), revision))
                 con.execute("UPDATE factory_publish_queue SET status='published',error=NULL,updated_at=? "
-                            "WHERE idea_id=? AND revision=? AND platform='instagram' AND status IN ('pending','processing')", (jobs_db._utcnow(), str(idea_id), revision))
+                            "WHERE idea_id=? AND revision=? AND platform='instagram' AND status IN ('pending','processing','held')", (jobs_db._utcnow(), str(idea_id), revision))
             return {'status': 'published', 'media_id': remote_id}
         except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError) as exc:
             state = 'uncertain' if publishing_started else 'failed'

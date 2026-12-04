@@ -4664,6 +4664,8 @@ async def lifespan(app: FastAPI):
     if owner_library:
         asyncio.create_task(sync_owner_drive())
         asyncio.create_task(discover_owner_sources())
+        import factory_performance
+        asyncio.create_task(factory_performance.collect_windows(owner_library.root))
         import factory_schedule
         asyncio.create_task(factory_schedule.worker(app, owner_library, lambda: not _draining and not _deployment_paused()))
         import factory_autopilot
@@ -4745,6 +4747,7 @@ if os.environ.get("OWNER_PASSWORD"):
     import owner_workspace
     owner_library = owner_workspace.ClipLibrary(os.environ.get("CLIP_LIBRARY_DIR", "library"))
     owner_workspace.install(app, os.environ["OWNER_PASSWORD"], owner_library)
+    app.state.factory_deploy_paused = _deployment_paused
     app.state.factory_render_guard = lambda: not _draining and not _deployment_paused() and not _running_jobs
 
 
@@ -5216,6 +5219,9 @@ def _visible_logs(logs):
     return friendly_logs(logs)
 
 
+_clip_profiles = {}
+
+
 def _handle_job_line(job_id, line, remote=False):
     """One output line of a job's main.py: internal markers are consumed, the
     rest goes to the job's log. ``remote``: the line came from the worker."""
@@ -5225,6 +5231,9 @@ def _handle_job_line(job_id, line, remote=False):
     # Internal marker: a clip finished its whole chain and this is the file to
     # serve for it. Consumed here like PROXY_BYTES so it never reaches the
     # user's log.
+    profile = _clip_profiles.get(job_id)
+    if profile:
+        profile.observe_line(decoded_line)
     if decoded_line.startswith("CLIP_READY "):
         try:
             _, index, filename = decoded_line.split(" ", 2)
@@ -5488,29 +5497,40 @@ async def _run_main(job_id, cmd, env, tick=None):
         cwd=os.getcwd(),
         preexec_fn=(_lower_priority if nice and launch[0] != "nice" else None),
     )
-    # We need to capture logs in a thread because Popen isn't async
-    t_log = threading.Thread(target=enqueue_output, args=(process.stdout, job_id))
-    t_log.daemon = True
-    t_log.start()
+    from clip_run_profile import ClipRunProfile
+    profile = ClipRunProfile(job_id) if owner_library else None
+    if profile:
+        _clip_profiles[job_id] = profile
+    try:
+        # We need to capture logs in a thread because Popen isn't async
+        t_log = threading.Thread(target=enqueue_output, args=(process.stdout, job_id))
+        t_log.daemon = True
+        t_log.start()
 
-    last_heartbeat = time.time()
-    while process.poll() is None:
-        try:
-            await asyncio.sleep(2)
-        except asyncio.CancelledError:
+        last_heartbeat = time.time()
+        while process.poll() is None:
             try:
-                process.kill()
-            except Exception:
-                pass
-            raise
-        if time.time() - last_heartbeat >= HEARTBEAT_EVERY:
-            _touch_manifest(job_id)
-            last_heartbeat = time.time()
-        if tick is not None:
-            tick()
-    # The exit code can be read before the reader thread saw the last lines
-    # (SOURCE_READY is printed right before the exit).
-    await asyncio.to_thread(t_log.join, 5)
+                await asyncio.sleep(2)
+            except asyncio.CancelledError:
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+                raise
+            if profile:
+                profile.sample(process.pid)
+            if time.time() - last_heartbeat >= HEARTBEAT_EVERY:
+                _touch_manifest(job_id)
+                last_heartbeat = time.time()
+            if tick is not None:
+                tick()
+        # The exit code can be read before the reader thread saw the last lines
+        # (SOURCE_READY is printed right before the exit).
+        await asyncio.to_thread(t_log.join, 5)
+    finally:
+        if profile:
+            _clip_profiles.pop(job_id, None)
+            profile.finish(process.returncode)
     return process.returncode
 
 
@@ -6065,7 +6085,12 @@ PUBLIC_CONFIG_CACHE = "public, max-age=300"
 async def deployment_status(request: Request):
     if not request.client or request.client.host not in ("127.0.0.1", "::1"):
         raise HTTPException(403, "Local access only.")
-    return {"running_jobs": len(_running_jobs) + int(getattr(app.state, 'factory_render_active', False)), "paused": _deployment_paused()}
+    active = len(_running_jobs) + len(_delivering_jobs) + int(getattr(app.state, 'factory_render_active', False))
+    if owner_library:
+        with jobs_db._conn() as con:
+            active += con.execute("SELECT count(*) FROM factory_publications WHERE status IN ('preparing','uploading')").fetchone()[0]
+            active += con.execute("SELECT count(*) FROM factory_auto_state WHERE status='generating'").fetchone()[0]
+    return {"running_jobs": active, "paused": _deployment_paused()}
 
 
 @app.get("/api/config")
@@ -7278,6 +7303,14 @@ async def list_jobs_endpoint(limit: int = 100):
     rows = jobs_db.list_jobs(limit=max(1, min(limit, 500)))
     if owner_library:
         archived = {clip["job_id"] for clip in owner_library.clips()}
+        profiles = {}
+        if rows:
+            with jobs_db._conn() as con:
+                marks = ','.join('?' for _ in rows)
+                for profile in con.execute(f'SELECT * FROM clip_run_profiles WHERE job_id IN ({marks}) ORDER BY started_at',
+                                           [row['job_id'] for row in rows]):
+                    profiles[profile['job_id']] = {'last_stage': profile['stage'], 'seconds': json.loads(profile['seconds_json']),
+                                                   'peak_rss_kib': profile['peak_rss_kib'], 'exit_code': profile['exit_code']}
         for row in rows:
             job_id = row["job_id"]
             current = jobs.get(job_id)
@@ -7285,6 +7318,7 @@ async def list_jobs_endpoint(limit: int = 100):
                 row["status"] = _presented_status(job_id, current)
             row["available"] = current is not None or _job_view_from_disk(job_id) is not None
             row["archived"] = job_id in archived
+            row["profile"] = profiles.get(job_id)
             row["retryable"] = row["status"] == "failed" and os.path.isdir(os.path.join(OUTPUT_DIR, job_id))
     return {"jobs": rows}
 

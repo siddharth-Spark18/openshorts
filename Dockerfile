@@ -198,7 +198,7 @@ RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuse
 # mounted there inherits writable ownership for the ASR model downloads.
 RUN mkdir -p /app/library /app/uploads /app/output /app/.cache/huggingface /tmp/Ultralytics
 # Fix permissions: /app for code/uploads, /tmp/Ultralytics for AI cache
-RUN chown -R appuser:appuser /app /tmp/Ultralytics
+RUN install -d -m 0700 -o appuser -g appuser /var/backups/openshorts && chown -R appuser:appuser /app /tmp/Ultralytics
 
 # Switch to non-root user
 USER appuser

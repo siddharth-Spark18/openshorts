@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+  workflow_call:
   pull_request:
 
 jobs:
@@ -37,11 +38,11 @@ jobs:
       # reaches the Postgres service.
       - name: Install test dependencies
         run: >
-          pip install pytest pillow httpx pydantic sqlalchemy greenlet numpy
+          pip install pytest pytest-asyncio yt-dlp pillow httpx pydantic sqlalchemy greenlet numpy
           opencv-python-headless python-dotenv google-genai fastapi boto3
           PyJWT email-validator python-multipart asyncpg
       - name: Run tests
-        run: pytest tests/ -v
+        run: python -m pytest tests/ -q
 
   frontend-build:
     runs-on: ubuntu-latest

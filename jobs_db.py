@@ -216,6 +216,15 @@ def init_db() -> None:
                     channel_id TEXT PRIMARY KEY, attempted_at REAL NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS factory_performance_windows (
+                    idea_id TEXT, revision INTEGER, platform TEXT, hours INTEGER,
+                    observed_at TEXT NOT NULL, metrics_json TEXT NOT NULL,
+                    PRIMARY KEY(idea_id,revision,platform,hours)
+                );
+                CREATE TABLE IF NOT EXISTS clip_run_profiles (
+                    job_id TEXT, started_at TEXT, stage TEXT, seconds_json TEXT,
+                    peak_rss_kib INTEGER, exit_code INTEGER, PRIMARY KEY(job_id,started_at)
+                );
                 -- Generic key-value store for persisted settings (API keys, etc.).
                 CREATE TABLE IF NOT EXISTS settings (
                     key   TEXT PRIMARY KEY,
@@ -234,6 +243,7 @@ def init_db() -> None:
                     INSERT INTO factory_publish_queue SELECT idea_id,revision,channel_id,'youtube',scheduled_at,status,error,updated_at FROM factory_publish_queue_v1;
                     DROP TABLE factory_publish_queue_v1;
                 """)
+            con.execute('CREATE INDEX IF NOT EXISTS factory_queue_by_due ON factory_publish_queue(channel_id,status,scheduled_at)')
         print(f"📦 jobs_db: initialised at {_DB_PATH}")
     except Exception as e:
         print(f"⚠️ jobs_db: could not initialise DB: {e}")

@@ -51,7 +51,19 @@ async def _instagram(root, channel_id, ids):
                                           headers={'Authorization': 'Bearer ' + connection['access_token']})
                 response.raise_for_status()
                 data = response.json()
-                return media_id, {'likes': data.get('like_count'), 'comments': data.get('comments_count')}
+                metrics = {'likes': data.get('like_count'), 'comments': data.get('comments_count')}
+                try:
+                    insights = await http.get(f'https://{host}/{media_id}/insights',
+                        params={'metric': 'views,reach,shares,saved'},
+                        headers={'Authorization': 'Bearer ' + connection['access_token']})
+                    insights.raise_for_status()
+                    for item in insights.json().get('data', []):
+                        values = item.get('values') or []
+                        if values and isinstance(values[0].get('value'), (int, float)):
+                            metrics[item['name']] = values[0]['value']
+                except httpx.HTTPError:
+                    pass  # Basic metrics remain available with limited permissions.
+                return media_id, metrics
         pairs = await asyncio.gather(*(load(media_id) for media_id in ids), return_exceptions=True)
     if pairs and all(isinstance(pair, BaseException) for pair in pairs):
         raise ValueError('Instagram metrics are unavailable.')
@@ -121,13 +133,47 @@ async def youtube_retention(root, channel_id, idea_id, revision):
         raise HTTPException(502, 'Retention data is unavailable. Check Analytics access or try again later.') from exc
 
 
-async def fetch(root, channel_id):
+def observation_window(published, observed):
+    try:
+        age = (observed - datetime.fromisoformat(published)).total_seconds() / 3600
+    except (ValueError, TypeError):
+        return None
+    return next((hours for hours in (24, 168) if hours <= age < hours + 2), None)
+
+
+async def collect_windows(root):
+    while True:
+        try:
+            now = datetime.now(timezone.utc)
+            with jobs_db._conn() as con:
+                rows = con.execute("SELECT i.channel_id,p.updated_at,p.idea_id,p.platform,p.revision "
+                    "FROM factory_publications p JOIN factory_ideas i ON i.id=p.idea_id "
+                    "WHERE p.status='published' AND julianday(p.updated_at)>julianday('now','-8 days')").fetchall()
+                due = {}
+                for row in rows:
+                    hours = observation_window(row['updated_at'], now)
+                    if hours and not con.execute('SELECT 1 FROM factory_performance_windows WHERE idea_id=? AND revision=? AND platform=? AND hours=?',
+                        (row['idea_id'], row['revision'], row['platform'], hours)).fetchone():
+                        due.setdefault(row['channel_id'], set()).add(row['idea_id'])
+            for channel_id, ideas in due.items():
+                await fetch(root, channel_id, due_ideas=ideas)
+        except Exception as exc:
+            print(f'Performance observation unavailable: {type(exc).__name__}')
+        await asyncio.sleep(1800)
+
+
+async def fetch(root, channel_id, *, due_ideas=None):
+    recent = "ORDER BY p.updated_at DESC LIMIT 50"
+    params = [str(channel_id)]
+    if due_ideas:
+        recent = "AND p.idea_id IN (" + ','.join('?' for _ in due_ideas) + ")"
+        params.extend(due_ideas)
     with jobs_db._conn() as con:
         rows = [dict(row) for row in con.execute(
             "SELECT p.idea_id,p.revision,p.platform,p.remote_id,p.updated_at,i.idea "
             "FROM factory_publications p JOIN factory_ideas i ON i.id=p.idea_id "
             "WHERE i.channel_id=? AND p.status='published' AND p.remote_id IS NOT NULL "
-            "ORDER BY p.updated_at DESC LIMIT 50", (str(channel_id),))]
+            + recent, params)]
     ids = {platform: list(dict.fromkeys(str(r['remote_id']) for r in rows if r['platform'] == platform))
            for platform in ('youtube', 'instagram')}
     results = await asyncio.gather(_youtube(root, channel_id, ids['youtube']),
@@ -148,6 +194,14 @@ async def fetch(root, channel_id):
             row['metrics'].update(metrics['youtube_analytics'].get(str(row['remote_id']), {}))
     with jobs_db._conn() as con:
         for row in rows:
+            observed = datetime.now(timezone.utc)
+            hours = observation_window(row['updated_at'], observed)
+            key = (row['idea_id'], row['revision'], row['platform'])
+            if hours and row['metrics']:
+                con.execute('INSERT OR IGNORE INTO factory_performance_windows VALUES (?,?,?,?,?,?)',
+                            (*key, hours, observed.isoformat(), json.dumps(row['metrics'])))
+            row['windows'] = {str(r['hours']): {'observed_at': r['observed_at'], 'metrics': json.loads(r['metrics_json'])}
+                for r in con.execute('SELECT * FROM factory_performance_windows WHERE idea_id=? AND revision=? AND platform=?', key)}
             if row['metrics'] is not None:
                 con.execute('INSERT INTO factory_performance_snapshots VALUES (?,?,?,?,?) '
                             'ON CONFLICT(idea_id,revision,platform) DO UPDATE SET metrics_json=excluded.metrics_json,observed_at=excluded.observed_at',
@@ -163,6 +217,12 @@ def feedback(channel_id):
                            "JOIN factory_publications p ON p.idea_id=s.idea_id AND p.revision=s.revision AND p.platform=s.platform "
                            "WHERE i.channel_id=? AND s.platform='youtube' AND p.status='published' "
                            "AND s.observed_at>=datetime('now','-30 days') ORDER BY s.observed_at DESC LIMIT 50", (str(channel_id),)).fetchall()
+        cohort = con.execute("SELECT i.id,i.idea,w.metrics_json FROM factory_performance_windows w "
+            "JOIN factory_ideas i ON i.id=w.idea_id JOIN factory_publications p ON p.idea_id=w.idea_id AND p.platform=w.platform AND p.revision=w.revision "
+            "WHERE i.channel_id=? AND w.hours=24 AND w.platform='youtube' AND p.status='published' AND w.observed_at>=datetime('now','-30 days') "
+            "AND CAST(json_extract(w.metrics_json,'$.views') AS INTEGER)>=50 ORDER BY w.observed_at DESC LIMIT 50", (str(channel_id),)).fetchall()
+        if len(cohort) >= 3:
+            rows = cohort
     eligible, seen = [], set()
     for row in rows:
         try:

@@ -38,6 +38,7 @@ services:
       ASR_PART_SECONDS: ${ASR_PART_SECONDS:-120}
       WHISPER_MODEL: ${WHISPER_MODEL:-base}
     volumes:
+      - private_backups:/var/backups/openshorts
       - library:/app/library
       - output:/app/output
       - uploads:/app/uploads
@@ -62,6 +63,7 @@ services:
     volumes:
       - output:/output
 volumes:
+  private_backups:
   output:
   uploads:
   library:

@@ -10,7 +10,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
   deploy:
+    needs: checks
     if: vars.EC2_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -38,4 +41,4 @@ jobs:
             *[!a-zA-Z0-9_./-]*) echo "Invalid EC2_DIRECTORY." >&2; exit 1 ;;
           esac
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$EC2_USER@$EC2_HOST" \
-            "cd '$EC2_DIRECTORY' && git fetch origin dev && git merge --ff-only origin/dev && sh ops/deploy-private.sh"
+            "cd '$EC2_DIRECTORY' && git fetch origin dev && test \"\$(git rev-parse origin/dev)\" = '${{ github.sha }}' && git merge --ff-only '${{ github.sha }}' && sh ops/deploy-private.sh"

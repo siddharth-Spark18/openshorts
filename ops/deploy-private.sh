@@ -42,7 +42,21 @@ fi
 echo "Removing unused Docker build cache older than seven days."
 docker builder prune --force --filter until=168h || echo "Warning: build cache cleanup failed." >&2
 
+docker builder prune --force --keep-storage 8GB
+free_kib=$(df -Pk . | awk 'NR==2 {print $4}')
+if [ "$free_kib" -lt 6291456 ]; then
+  echo "Deployment needs at least 6 GiB free after build cache cleanup." >&2
+  exit 1
+fi
+
 compose up --build -d
+attempt=0
+until compose exec -T backend python -c 'import json,urllib.request; json.load(urllib.request.urlopen("http://127.0.0.1:8000/health/deployment",timeout=4))'; do
+  attempt=$((attempt + 1))
+  [ "$attempt" -lt 30 ] || { echo "Backend readiness check failed" >&2; exit 1; }
+  sleep 3
+done
+compose exec -T backend python ops/private_backup.py
 
 echo "Removing dangling Docker images older than seven days."
 docker image prune --force --filter until=168h || echo "Warning: image cleanup failed." >&2

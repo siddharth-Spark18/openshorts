@@ -12,7 +12,9 @@ def run_deploy(tmp_path, fail_build=False):
     docker.write_text('''#!/bin/sh
 printf '%s\\n' "$*" >> "$DOCKER_LOG"
 case "$*" in
-  *'exec -T backend python'*) exit 1 ;;
+  *'["running_jobs"]'*) echo 0 ;;
+  *'exec -T backend python'*) exit 0 ;;
+
   *'up --build -d'*) [ "${FAIL_BUILD:-0}" = 1 ] && exit 1 ;;
 esac
 exit 0

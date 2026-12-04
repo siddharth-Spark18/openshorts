@@ -110,6 +110,9 @@ def install(app, library):
         previous = read_connection(library.root, entry[3])
         if entry[4] and previous.get('channel_id') and previous['channel_id'] != channels[0]['id']:
             raise HTTPException(409, 'Select the YouTube channel already connected to this project.')
+        if not previous.get('refresh_token'):
+            from factory_schedule import hold_overdue_on_connect
+            hold_overdue_on_connect(entry[3], 'youtube')
         write_connection(library.root, entry[3], {'refresh_token': token['refresh_token'],
                          'channel_id': channels[0]['id'], 'channel_title': channels[0]['snippet']['title'],
                          'scopes': token.get('scope', '').split()})
@@ -122,6 +125,8 @@ def install(app, library):
 
     @app.post('/api/factory/ideas/{idea_id}/youtube/publish')
     async def publish(idea_id: UUID, expected_revision: int | None = None):
+        if getattr(app.state, 'factory_deploy_paused', lambda: False)():
+            raise HTTPException(503, 'Deployment in progress. Try again shortly.')
         with jobs_db._conn() as con:
             con.execute('BEGIN IMMEDIATE')
             row = con.execute("SELECT i.channel_id,i.idea,s.script,s.revision,c.content_type FROM factory_ideas i "
@@ -190,7 +195,7 @@ def install(app, library):
                 con.execute("UPDATE factory_publications SET status='published',remote_id=?,error=NULL,updated_at=? "
                             "WHERE idea_id=? AND revision=? AND platform='youtube'", (remote_id, jobs_db._utcnow(), str(idea_id), revision))
                 con.execute("UPDATE factory_publish_queue SET status='published',error=NULL,updated_at=? "
-                            "WHERE idea_id=? AND revision=? AND platform='youtube' AND status IN ('pending','processing')", (jobs_db._utcnow(), str(idea_id), revision))
+                            "WHERE idea_id=? AND revision=? AND platform='youtube' AND status IN ('pending','processing','held')", (jobs_db._utcnow(), str(idea_id), revision))
             return {'status': 'published', 'video_id': remote_id}
         except (httpx.HTTPError, OSError, ValueError, KeyError) as exc:
             status = 'uncertain' if upload_started else 'failed'

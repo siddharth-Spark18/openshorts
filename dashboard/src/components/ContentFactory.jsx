@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, Clapperboard, Film, FolderOpen, LayoutGrid, ListVideo, Plus, Search, Settings2, Sparkles, Youtube } from 'lucide-react';
 import { apiJson } from '../lib/api';
 
@@ -72,13 +72,13 @@ export function Performance({ channel }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true); setError('');
     try { setData(await apiJson(`/api/factory/channels/${channelId}/performance`)); }
     catch { setError('Could not load performance. Try again.'); }
     finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, [channelId]);
+  }, [channelId]);
+  useEffect(() => { load(); }, [load]);
   const metric = value => value == null ? '—' : Number(value).toLocaleString();
   return <div className="space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="font-display text-2xl text-ink">Published performance</h2><p className="text-sm text-muted mt-1">Recent posts published through this project. Metrics are fetched from each platform.</p></div><button type="button" className="btn-ghost px-4 py-2" onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Refresh metrics'}</button></div>
@@ -86,7 +86,7 @@ export function Performance({ channel }) {
     {error && <p role="alert" className="text-danger text-sm">{error}</p>}
     {data && Object.values(data.errors).map(message => <p role="alert" className="text-danger text-sm" key={message}>{message}</p>)}
     {data && data.publications.length === 0 && <div className="card p-6 text-muted">No published videos found for this project yet.</div>}
-    {data && <div className="space-y-3">{data.publications.map(row => <article className="card p-5" key={`${row.idea_id}-${row.revision}-${row.platform}`}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs uppercase tracking-wide text-muted">{row.platform === 'youtube' ? 'YouTube' : 'Instagram'}</p><h3 className="text-ink font-medium mt-1">{row.idea}</h3></div><time className="text-xs text-muted">{new Date(row.updated_at).toLocaleDateString()}</time></div><dl className="flex flex-wrap gap-8 mt-4 text-sm">{[['Views', row.metrics?.views], ['Likes', row.metrics?.likes], ['Comments', row.metrics?.comments], ...(row.platform === 'youtube' ? [['Watch time (min)', row.metrics?.watch_minutes], ['Avg. view (sec)', row.metrics?.average_seconds], ['Avg. watched (%)', row.metrics?.average_percentage], ['Engaged views', row.metrics?.engaged_views]] : [])].map(([label, value]) => <div key={label}><dt className="text-muted">{label}</dt><dd className="text-ink font-semibold mt-1">{metric(value)}</dd></div>)}</dl>{!row.metrics && <p className="text-xs text-muted mt-3">Metrics unavailable for this post.</p>}{row.platform === 'youtube' && channel.connections.youtube.analytics_connected && <Retention channelId={channelId} row={row}/>}</article>)}</div>}
+    {data && <div className="space-y-3">{data.publications.map(row => <article className="card p-5" key={`${row.idea_id}-${row.revision}-${row.platform}`}><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs uppercase tracking-wide text-muted">{row.platform === 'youtube' ? 'YouTube' : 'Instagram'}</p><h3 className="text-ink font-medium mt-1">{row.idea}</h3></div><time className="text-xs text-muted">{new Date(row.updated_at).toLocaleDateString()}</time></div><dl className="flex flex-wrap gap-8 mt-4 text-sm">{[['Views', row.metrics?.views], ['Likes', row.metrics?.likes], ['Comments', row.metrics?.comments], ...(row.platform === 'instagram' ? [['Reach', row.metrics?.reach], ['Shares', row.metrics?.shares], ['Saves', row.metrics?.saved]] : []), ...(row.platform === 'youtube' ? [['Watch time (min)', row.metrics?.watch_minutes], ['Avg. view (sec)', row.metrics?.average_seconds], ['Avg. watched (%)', row.metrics?.average_percentage], ['Engaged views', row.metrics?.engaged_views]] : [])].map(([label, value]) => <div key={label}><dt className="text-muted">{label}</dt><dd className="text-ink font-semibold mt-1">{metric(value)}</dd></div>)}</dl>{Object.entries(row.windows || {}).map(([hours, sample]) => <p key={hours} className="text-sm text-muted mt-2">{hours === '24' ? 'First day' : 'First week'} · {metric(sample.metrics.views)} views · {metric(sample.metrics.average_percentage)}% average watched · {metric(sample.metrics.likes)} likes</p>)}{!row.metrics && <p className="text-xs text-muted mt-3">Metrics unavailable for this post.</p>}{row.platform === 'youtube' && channel.connections.youtube.analytics_connected && <Retention channelId={channelId} row={row}/>}</article>)}</div>}
     <p className="text-xs text-muted">A dash means the platform did not provide that metric. YouTube Analytics can take time to process new videos.</p>
   </div>;
 }
@@ -255,15 +255,16 @@ function ScriptEditor({ idea, busy, act, youtubeConnected, instagramConnected, m
           <button type="button" className="btn-ghost px-3 py-2" disabled={busy || idea.queue_status === 'approved'} onClick={() => act(idea, 'video-approved')}>Approve video</button>
           <button type="button" className="btn-quiet px-3 py-2" disabled={busy || idea.queue_status === 'rejected'} onClick={() => act(idea, 'video-rejected')}>Reject video</button>
         </div>
-        <p className="text-sm text-muted">{idea.schedule_status === 'pending' ? `Scheduled for YouTube: ${new Date(idea.scheduled_at).toLocaleString()}` : idea.schedule_status === 'failed' ? 'Scheduled upload failed. Check YouTube Studio before retrying.' : 'In automatic mode, approving a video schedules it for YouTube.'}</p>
-        {idea.instagram_schedule_status === 'pending' && <p className="text-sm text-muted">Scheduled for Instagram: {new Date(idea.instagram_scheduled_at).toLocaleString()}</p>}
+        <p className="text-sm text-muted">{idea.schedule_status === 'pending' ? `${youtubeConnected ? "Scheduled for YouTube" : "Waiting for YouTube account"}: ${new Date(idea.scheduled_at).toLocaleString()}` : idea.schedule_status === 'failed' ? 'Scheduled upload failed. Check YouTube Studio before retrying.' : 'In automatic mode, approving a video schedules it for YouTube.'}</p>
+        {idea.instagram_schedule_status === 'pending' && <p className="text-sm text-muted">{instagramConnected ? 'Scheduled for Instagram: ' + new Date(idea.instagram_scheduled_at).toLocaleString() : 'Waiting for Instagram account'}</p>}
+        {idea.schedule_status === 'held' || idea.instagram_schedule_status === 'held' ? <p className="text-sm text-muted">This post missed its slot while disconnected. Use the publish button below to catch up.</p> : null}
         {idea.instagram_schedule_status === 'failed' && <p className="text-sm text-muted">Scheduled Instagram upload failed. Check Instagram before retrying.</p>}
-        {idea.youtube_publication_status === 'published' && <p><a className="text-brass underline" href={`https://www.youtube.com/watch?v=${encodeURIComponent(idea.youtube_video_id)}`} target="_blank" rel="noreferrer">View published YouTube video</a></p>}
+        {idea.youtube_publication_status === 'published' && <p><a className="text-brass underline" href={`https://www.youtube.com/watch?v=${encodeURIComponent(idea.youtube_video_id)}`} target="_blank" rel="noreferrer">View published YouTube video</a> · {new Date(idea.youtube_published_at).toLocaleString()}</p>}
         {['preparing', 'uploading', 'uncertain'].includes(idea.youtube_publication_status) && <p role="status" className="text-sm text-muted">Upload is in progress or its outcome is uncertain. Check YouTube Studio before attempting another upload.</p>}
         {idea.youtube_publication_status === 'uncertain' && <button type="button" className="btn-quiet px-3 py-2" disabled={busy} onClick={() => { if (window.confirm('Have you checked YouTube Studio and confirmed this video was not published?')) act(idea, 'confirm-youtube'); }}>I checked YouTube — allow retry</button>}
         {idea.queue_status === 'approved' && youtubeConnected && !['published', 'preparing', 'uploading', 'uncertain'].includes(idea.youtube_publication_status) &&
           <button type="button" className="btn-primary px-3 py-2" disabled={busy} onClick={() => act(idea, 'publish-youtube')}>Publish to YouTube</button>}
-        {idea.instagram_publication_status === 'published' && <p className="text-sm text-muted">Published to Instagram.</p>}
+        {idea.instagram_publication_status === 'published' && <p className="text-sm text-muted">Published to Instagram · {new Date(idea.instagram_published_at).toLocaleString()}</p>}
         {['preparing', 'uploading', 'uncertain'].includes(idea.instagram_publication_status) && <p role="status" className="text-sm text-muted">Instagram upload is in progress or uncertain. Check Instagram before trying again.</p>}
         {idea.instagram_publication_status === 'uncertain' && <button type="button" className="btn-quiet px-3 py-2" disabled={busy} onClick={() => { if (window.confirm('Have you checked Instagram and confirmed this video was not published?')) act(idea, 'confirm-instagram'); }}>I checked Instagram — allow retry</button>}
         {idea.queue_status === 'approved' && instagramConnected && !['published', 'preparing', 'uploading', 'uncertain'].includes(idea.instagram_publication_status) &&
@@ -307,16 +308,21 @@ export default function ContentFactory() {
     window.location.hash = projectUrl(selectedId, nextView);
   }
 
-  async function refresh() {
-    const data = await apiJson('/api/factory/channels');
-    setChannels(data.channels);
-  }
+  const requestNumber = useRef(0);
+  const refresh = useCallback(async () => {
+    const number = ++requestNumber.current;
+    const query = selectedId ? 'project=' + encodeURIComponent(selectedId) : 'summary=true';
+    const data = await apiJson('/api/factory/channels?' + query);
+    if (number === requestNumber.current) setChannels(data.channels);
+  }, [selectedId]);
+  const active = channels?.some(channel => ['generating', 'rendering'].includes(channel.auto_production.status) ||
+    channel.ideas?.some(idea => idea.render_status === 'processing'));
   useEffect(() => {
     const load = () => refresh().catch(() => setError('Could not load channels.'));
     load();
-    const timer = setInterval(load, 10000);
+    const timer = setInterval(() => { if (!document.hidden) load(); }, active ? 5000 : 60000);
     return () => clearInterval(timer);
-  }, []);
+  }, [refresh, active]);
 
   async function scriptAction(idea, action, text) {
     setBusy(true); setError('');
@@ -409,12 +415,12 @@ export default function ContentFactory() {
     finally { setBusy(false); }
   }
 
-  const selected = channels?.find(channel => channel.id === selectedId);
+  const selected = channels?.find(channel => channel.id === selectedId && channel.ideas);
   const filteredChannels = channels?.filter(channel => channel.name.toLowerCase().includes(search.trim().toLowerCase())) || [];
   const connectedCount = channel => Number(channel.connections.youtube.connected) + Number(channel.connections.instagram.connected);
   const readyCount = channel => channel.ideas.filter(idea => idea.video_ready === 1).length;
   const stageCount = (channel, stage) => channel.ideas.filter(idea => storyStage(idea) === stage).length;
-  const visibleIdeas = selected?.ideas.filter(idea => stageFilter === 'all' || storyStage(idea) === stageFilter) || [];
+  const visibleIdeas = selected?.ideas?.filter(idea => stageFilter === 'all' || storyStage(idea) === stageFilter) || [];
 
   return <section className="max-w-[1360px] mx-auto px-4 py-7 sm:px-8 lg:px-10 sm:py-10 space-y-7">
     {error && <div role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">{error}</div>}
@@ -446,11 +452,11 @@ export default function ContentFactory() {
       <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{filteredChannels.map(channel => <button type="button" key={channel.id} onClick={() => openProject(channel.id)} className="group card text-left p-5 sm:p-6 min-w-0 transition duration-200 hover:-translate-y-0.5 hover:border-brass/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brass">
         <span className="flex items-start justify-between gap-4"><span className={`w-11 h-11 rounded-xl grid place-items-center ${channel.content_type === 'gaming_clips' ? 'bg-coral/10 text-coral' : 'bg-brass/10 text-brass'}`}><Clapperboard size={20}/></span><span className={`rounded-full px-2.5 py-1 text-xs ${channel.auto_production.status === 'failed' ? 'bg-danger/10 text-danger' : 'bg-paper3 text-muted'}`}>{channel.auto_production.status === 'failed' ? 'Needs attention' : ['generating', 'rendering'].includes(channel.auto_production.status) ? 'In progress' : 'Idle'}</span></span>
         <span className="block mt-6 text-lg font-semibold text-ink truncate">{channel.name}</span><span className="block text-sm text-muted mt-1">{types[channel.content_type]}</span>
-        <span className="grid grid-cols-3 gap-2 border-t border-rule mt-6 pt-4"><span><span className="block text-ink font-semibold">{channel.ideas.length}</span><span className="block text-xs text-muted mt-1">Stories</span></span><span><span className="block text-ink font-semibold">{readyCount(channel)}</span><span className="block text-xs text-muted mt-1">Videos</span></span><span><span className="block text-ink font-semibold">{connectedCount(channel)}/2</span><span className="block text-xs text-muted mt-1">Accounts</span></span></span>
+        <span className="grid grid-cols-3 gap-2 border-t border-rule mt-6 pt-4"><span><span className="block text-ink font-semibold">{channel.stories ?? channel.ideas?.length}</span><span className="block text-xs text-muted mt-1">Stories</span></span><span><span className="block text-ink font-semibold">{channel.ready ?? readyCount(channel)}</span><span className="block text-xs text-muted mt-1">Videos</span></span><span><span className="block text-ink font-semibold">{connectedCount(channel)}/2</span><span className="block text-xs text-muted mt-1">Accounts</span></span></span>
         <span className="flex items-center justify-between gap-3 mt-5 text-xs text-muted"><span>{channel.settings.publishing_mode === 'automatic' ? 'Automatic publishing' : 'Manual review'}</span><span className="flex items-center gap-1 text-brass">Open project <ArrowRight size={15} className="transition-transform group-hover:translate-x-1"/></span></span>
       </button>)}</div>
     </>}
-    {channels && selectedId && !selected && <div className="card p-8"><h1 className="text-xl font-semibold text-ink">Project not found</h1><p className="text-muted mt-2">It may have been removed or the link may be incorrect.</p><button type="button" className="btn-ghost mt-5" onClick={() => openProject(null)}>Back to projects</button></div>}
+    {channels?.length === 0 && selectedId && !selected && <div className="card p-8"><h1 className="text-xl font-semibold text-ink">Project not found</h1><p className="text-muted mt-2">It may have been removed or the link may be incorrect.</p><button type="button" className="btn-ghost mt-5" onClick={() => openProject(null)}>Back to projects</button></div>}
     {selected && <>
       <header className="space-y-5">
         <button type="button" onClick={() => openProject(null)} className="inline-flex items-center gap-2 text-sm text-muted hover:text-ink"><ArrowLeft size={16}/> All projects</button>
@@ -463,7 +469,8 @@ export default function ContentFactory() {
       {view === 'settings' && <div className="max-w-4xl"><ProjectSettings key={selected.id} channel={selected} busy={busy} save={saveSettings} disconnectAccount={disconnectAccount} retryProduction={retryProduction} /></div>}
       {view === 'voices' && <div className="max-w-3xl card p-6 sm:p-8"><VoiceSettings key={selected.id} channel={selected} busy={busy} save={saveVoice} /></div>}
       {view === 'drafts' && <div className="space-y-7">
-        {selected.auto_production.status === 'failed' && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger"><span>{selected.auto_production.error || 'Automatic production stopped.'}</span><button type="button" className="btn-ghost px-3 py-2" disabled={busy} onClick={() => retryProduction(selected.id)}>Retry production</button></div>}
+        {selected.uncovered_at && <p className="text-sm text-muted">Next slot needing a video · {new Date(selected.uncovered_at).toLocaleString([], {timeZone: selected.settings.schedule_timezone})} ({selected.settings.schedule_timezone})</p>}
+        {selected.auto_production.status === 'failed' && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger"><span>{selected.auto_production.retry_at ? 'Production will retry automatically after ' + new Date(selected.auto_production.retry_at).toLocaleTimeString() : selected.auto_production.error || 'Automatic production stopped.'}</span><button type="button" className="btn-ghost px-3 py-2" disabled={busy} onClick={() => retryProduction(selected.id)}>Retry production</button></div>}
         <div><div className="flex flex-wrap items-end justify-between gap-3 mb-4"><div><p className="text-xs font-mono uppercase tracking-[0.16em] text-muted">Production pipeline</p><h2 className="font-display text-2xl text-ink mt-2">From idea to published</h2></div><p className="text-sm text-muted">Select a stage to filter stories</p></div>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{stages.map((stage, index) => <button type="button" key={stage.id} aria-pressed={stageFilter === stage.id} onClick={() => setStageFilter(stageFilter === stage.id ? 'all' : stage.id)} className={`text-left rounded-xl border p-4 transition-colors ${stageFilter === stage.id ? 'border-brass bg-brass/10' : 'border-rule bg-paper2 hover:border-rule2'}`}><span className="flex justify-between items-center gap-2"><span className="text-xs font-mono text-muted">0{index + 1}</span>{stage.id === 'published' ? <CheckCircle2 size={16} className="text-muted"/> : <ArrowRight size={15} className="text-muted"/>}</span><span className="block text-2xl font-display text-ink mt-3">{stageCount(selected, stage.id)}</span><span className="block text-sm text-muted mt-1">{stage.label}</span></button>)}</div>
         </div>

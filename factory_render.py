@@ -10,6 +10,8 @@ import sys
 import tempfile
 import time
 import wave
+import unicodedata
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, features
@@ -87,8 +89,25 @@ def dialogue_lines(script):
     return lines
 
 
+def normalize_hindi(script):
+    if not re.search(r'[\u0900-\u097f]', script):
+        return script
+    script = re.sub(r'(?<![\u0980-\u09ff])(?:ঠিক|ঠীক)(?![\u0980-\u09ff])', 'ठीक', script)
+    # Bengali and Devanagari share the Indic block layout for these letters,
+    # vowels and digits. Match by Unicode name to avoid unassigned positions.
+    def convert(match):
+        letter = match.group()
+        name = unicodedata.name(letter, '').replace('BENGALI ', 'DEVANAGARI ')
+        return unicodedata.lookup(name) if name in _DEVANAGARI_NAMES else letter
+    return unicodedata.normalize('NFC', re.sub(r'[\u0980-\u09ff]', convert, script))
+
+
+_DEVANAGARI_NAMES = {unicodedata.name(chr(i), '') for i in range(0x900, 0x980)} - {''}
+
+
+@lru_cache(maxsize=48)
 def _font(size):
-    for path in ('/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf', '/System/Library/Fonts/Supplemental/Devanagari Sangam MN.ttc', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf', '/System/Library/Fonts/Helvetica.ttc'):
+    for path in (Path(__file__).with_name('fonts') / 'NotoSansDevanagari.ttf', '/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf', '/System/Library/Fonts/Supplemental/Devanagari Sangam MN.ttc', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf', '/System/Library/Fonts/Helvetica.ttc'):
         try:
             return ImageFont.truetype(path, size)
         except OSError:
@@ -264,6 +283,14 @@ def _artwork_folder(script, voice_settings):
     return 'artwork-' + hashlib.sha256(key.encode('utf-8')).hexdigest()[:20]
 
 
+def _art_direction(script):
+    def note(label):
+        match = re.search(r'^\s*\[' + label + r':\s*([^\]\n]{1,220})\]\s*$', script, re.I | re.M)
+        return match.group(1).strip() if match else ''
+    reveal = note('Reveal')
+    return note('Setting'), note('Clue'), int(reveal) - 1 if re.fullmatch(r'[1-9]\d?', reveal) else 0
+
+
 def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None):
     """Generate and retain a small story-specific set; retries reuse completed images."""
     import base64
@@ -298,11 +325,15 @@ def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None)
                 scene_terms = [term for term in ('office', 'telephone', 'phone', 'hotel', 'train', 'library',
                                'hospital', 'forest', 'house', 'door', 'window', 'key', 'letter', 'clock',
                                'computer', 'apartment', 'station', 'rain', 'night') if term in script.lower()]
-                setting = ', '.join(scene_terms[:5]) or 'an atmospheric interior at night'
+                setting, clue, _ = _art_direction(script)
+                legacy_objects = {'बालकनी': 'balcony', 'कुर्ते': 'blue kurta', 'कुर्ता': 'kurta',
+                                  'फोन': 'telephone', 'घड़ी': 'clock', 'फूल': 'flower', 'फ्लैट': 'apartment'}
+                scene_terms.extend(value for word, value in legacy_objects.items() if word in script)
+                setting = setting or ', '.join(scene_terms[:5]) or 'an atmospheric interior at night'
                 prompt = ("Cinematic illustrated animation film still, moody mystery, rich detail, "
                           "dramatic amber and midnight blue lighting, vertical portrait framing. "
                           + ((f"One adult {_voice_presentation(voice_settings, index)}, expressive close-up, no other people. ") if speaker else
-                             "Close-up of an important object in the setting, no people. ")
+                             f"Close-up of {clue or 'an important object in the setting'}, no people. ")
                           + f"Setting elements: {setting}. "
                           + "A single full-bleed image, no text, no letters, no numbers, no subtitles, no logos, no borders.")[:2048]
                 try:
@@ -424,13 +455,13 @@ def _comic_caption_overlay(path, title, speaker, caption):
     image.save(path)
 
 
-def _render_comic_segment(ffmpeg, temp, index, speaker, title, captions, caption_positions, wav, artwork, output):
+def _render_comic_segment(ffmpeg, temp, index, speaker, title, captions, caption_positions, wav, artwork, output, reveal=0):
     with wave.open(str(wav), 'rb') as voice:
         duration = voice.getnframes() / voice.getframerate() + .125
     fps = 24
     frame_total = max(1, round(duration * fps))
     sources = [artwork[speaker.lower()]]
-    has_cutaway = index == 0 and '__cutaway__' in artwork
+    has_cutaway = index in {0, reveal} and '__cutaway__' in artwork
     if has_cutaway:
         sources.append(artwork['__cutaway__'])
     overlays = []
@@ -459,7 +490,7 @@ def _render_comic_segment(ffmpeg, temp, index, speaker, title, captions, caption
             continue
         start, end = positions[0] * .125, min(duration, (positions[-1] + 1) * .125)
         label = f'caption{j}'
-        filters.append(f"[{current}][{len(sources) + j}:v]overlay=enable='between(t,{start:.4f},{end:.4f})'[{label}]")
+        filters.append(f"[{current}][{len(sources) + j}:v]overlay=enable='gte(t,{start:.4f})*lt(t,{end:.4f})'[{label}]")
         current = label
     command += ['-filter_complex', ';'.join(filters), '-map', f'[{current}]', '-map', f'{audio_input}:a:0',
                 '-t', f'{duration:.4f}', '-r', str(fps), '-c:v', 'libx264', '-preset', 'ultrafast',
@@ -577,12 +608,28 @@ def _line_emotions(script):
             emotions.append(direction.group(1).lower() if direction else 'neutral')
     return emotions
 
+def _save_stage(source, destination):
+    # Each private deployment admits one renderer. Links retain only finished
+    # stages and never copy video bytes while holding a database transaction.
+    if not destination.exists():
+        os.link(source, destination)
+    files = sorted(destination.parent.parent.glob('*/*'), key=lambda path: path.stat().st_mtime)
+    size = sum(path.stat().st_size for path in files)
+    for path in files:
+        if size <= 256 * 1024 * 1024:
+            break
+        size -= path.stat().st_size
+        path.unlink()
+
+
 def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='ffmpeg', voice_settings=None, content_type='workplace_skits', visual_style='illustrated', image_credentials=None):
+    original_script = script
+    script = normalize_hindi(script)
     lines = dialogue_lines(script)
     if re.search(r'[\u0900-\u097f]', script):
         if not features.check_feature('raqm'):
             raise RenderQualityError('Hindi captions require Pillow with RAQM text shaping. Install RAQM support before rendering.')
-        if not any(Path(p).is_file() for p in ('/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf', '/System/Library/Fonts/Supplemental/Devanagari Sangam MN.ttc')):
+        if not (Path(__file__).with_name('fonts') / 'NotoSansDevanagari.ttf').is_file():
             raise RenderQualityError('Hindi captions require a Devanagari font. Install Noto Sans Devanagari before rendering.')
     emotions = _line_emotions(script)
     title_match = re.search(r'^\s*Title:\s*(.+)$', script, re.IGNORECASE | re.MULTILINE)
@@ -600,8 +647,20 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                 cast.append((speaker, speakers[key]))
         if visual_style not in {'illustrated', 'motion_comic'} or (visual_style == 'motion_comic' and content_type != 'mystery_stories'):
             raise RenderQualityError('Unsupported visual style for this project.')
-        art_dir = output.parent / _artwork_folder(script, voice_settings)
+        art_dir = output.parent / _artwork_folder(original_script, voice_settings)
         artwork = _generate_comic_art(script, cast, image_credentials, art_dir, voice_settings) if visual_style == 'motion_comic' else {}
+        inputs = [script, voice_settings, content_type, visual_style, speech_command, ffmpeg_command,
+                  hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                  [hashlib.sha256(path.read_bytes()).hexdigest() for path in artwork.values()]]
+        cache_root = (output.parent.parent if output.parent.parent.name == 'factory' else output.parent) / '.render-stages'
+        stage = cache_root / hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+        stage.mkdir(parents=True, exist_ok=True)
+        for index in range(len(lines)):
+            for suffix in ('wav', 'mp4'):
+                cached = stage / f'{index}.{suffix}'
+                if cached.is_file():
+                    os.link(cached, temp / cached.name)
+        reveal = _art_direction(script)[2]
         segments = []
         if voice_settings and voice_settings['provider'] in {'kokoro', 'mithi'}:
             import factory_tts
@@ -612,23 +671,30 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                 voice = _voice_for_speaker(voice_settings, speaker_id)
                 if voice not in (factory_tts.MITHI_VOICES if voice_settings['provider'] == 'mithi' else factory_tts.KOKORO_VOICES):
                     raise factory_tts.SpeechError('Invalid voice selection.')
+                if (temp / f'{idx}.wav').exists() or (temp / f'{idx}.mp4').exists():
+                    continue
                 requests.append({'text': text, 'voice': voice, 'path': str(temp / f'{idx}.wav')})
-            try:
-                subprocess.run([os.environ.get('MITHI_PYTHON', '/opt/mithi/bin/python' if Path('/opt/mithi/bin/python').is_file() else sys.executable) if voice_settings['provider'] == 'mithi' else sys.executable, str(Path(__file__).with_name('factory_mithi.py' if voice_settings['provider'] == 'mithi' else 'factory_kokoro.py'))],
-                               input=json.dumps(requests).encode(), check=True, timeout=600, capture_output=True)
-            except (subprocess.SubprocessError, OSError) as exc:
-                raise factory_tts.SpeechError(f"{'Mithi' if voice_settings['provider'] == 'mithi' else 'Kokoro'} voice generation failed. Check the model installation and server memory.") from exc
+            if requests:
+                try:
+                    subprocess.run([os.environ.get('MITHI_PYTHON', '/opt/mithi/bin/python' if Path('/opt/mithi/bin/python').is_file() else sys.executable) if voice_settings['provider'] == 'mithi' else sys.executable, str(Path(__file__).with_name('factory_mithi.py' if voice_settings['provider'] == 'mithi' else 'factory_kokoro.py'))],
+                                   input=json.dumps(requests).encode(), check=True, timeout=600, capture_output=True)
+                except (subprocess.SubprocessError, OSError) as exc:
+                    raise factory_tts.SpeechError(f"{'Mithi' if voice_settings['provider'] == 'mithi' else 'Kokoro'} voice generation failed. Check the model installation and server memory.") from exc
         for idx, (speaker, text) in enumerate(lines):
             speaker_id = speakers.setdefault(speaker.lower(), len(speakers))
             wav, segment = temp / f'{idx}.wav', temp / f'{idx}.mp4'
-            if voice_settings and voice_settings['provider'] == 'google':
+            if segment.exists():
+                segments.append(segment)
+                continue
+            if not wav.exists() and voice_settings and voice_settings['provider'] == 'google':
                 import factory_tts
                 voice = _voice_for_speaker(voice_settings, speaker_id)
                 factory_tts.synthesize(text, wav, voice)
-            elif not voice_settings or voice_settings['provider'] not in {'kokoro', 'mithi'}:
+            elif not wav.exists() and (not voice_settings or voice_settings['provider'] not in {'kokoro', 'mithi'}):
                 subprocess.run([speech_command, '-s', '155', '-p', str(40 + (speaker_id % 4) * 12),
                                 '-w', str(wav)], input=text.encode('utf-8'), check=True, timeout=60, capture_output=True)
             _validate_speech(wav)
+            _save_stage(wav, stage / wav.name)
             captions = _caption_chunks(text)
             if ''.join(''.join(captions).split()) != ''.join(text.split()):
                 raise RenderQualityError('The captions could not be matched to the dialogue. Retry the render.')
@@ -644,7 +710,8 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
             caption_positions.append(len(captions) - 1)
             if artwork:
                 _render_comic_segment(ffmpeg_command, temp, idx, speaker, title, captions,
-                                      caption_positions, wav, artwork, segment)
+                                      caption_positions, wav, artwork, segment, reveal=reveal)
+                _save_stage(segment, stage / segment.name)
                 segments.append(segment)
                 continue
             manifest = temp / f'{idx}-poses.txt'
@@ -673,6 +740,7 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                             '-preset', 'ultrafast', '-threads', '1', '-pix_fmt', 'yuv420p',
                             '-c:a', 'aac', '-af', 'adenorm,loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=0.125', '-ar', '24000', '-movflags', '+faststart', str(segment)],
                            check=True, timeout=180, capture_output=True)
+            _save_stage(segment, stage / segment.name)
             segments.append(segment)
         manifest = temp / 'concat.txt'
         manifest.write_text(''.join(f"file '{part.name}'\n" for part in segments), encoding='utf-8')
@@ -693,3 +761,4 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
             _validate_video(mixed)
             complete = mixed
         complete.replace(output)
+        shutil.rmtree(stage, ignore_errors=True)

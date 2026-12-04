@@ -10,6 +10,14 @@ import factory_instagram
 import factory_youtube
 
 
+def retry_time(status, message, updated_at):
+    transient = ('The story service is temporarily unavailable', 'Cloudflare image quota',
+                 'Cloudflare could not generate artwork', 'Rendering was interrupted', 'Production was interrupted')
+    if status == 'failed' and (message or '').startswith(transient):
+        return datetime.fromisoformat(updated_at) + timedelta(minutes=30)
+    return None
+
+
 async def produce_next(app):
     import factory_render
     import factory_story
@@ -27,18 +35,21 @@ async def produce_next(app):
                     "WHERE status='generating' AND updated_at<?", (jobs_db._utcnow(), stale_before))
         if con.execute("SELECT 1 FROM factory_auto_state WHERE status IN ('generating','rendering') LIMIT 1").fetchone():
             return False
-        rows = con.execute("SELECT c.id,c.content_type,p.style,p.daily_target,COALESCE((SELECT language FROM factory_project_languages WHERE channel_id=c.id),'en') AS language,COALESCE(a.status,'idle') AS auto_status "
+        rows = con.execute("SELECT c.id,c.content_type,p.style,p.daily_target,COALESCE((SELECT language FROM factory_project_languages WHERE channel_id=c.id),'en') AS language,COALESCE(a.status,'idle') AS auto_status,a.updated_at AS last_attempt,a.error AS last_error "
                            "FROM factory_channels c JOIN factory_project_settings p ON p.channel_id=c.id "
                            "LEFT JOIN factory_auto_state a ON a.channel_id=c.id "
                            "WHERE c.content_type IN ('workplace_skits','mystery_stories') AND p.publishing_mode='automatic' ORDER BY c.created_at").fetchall()
         chosen = None
         for row in rows:
             if row['auto_status'] == 'failed':
-                continue
+                # A transient provider outage can outlast request-level retries.
+                retry = retry_time(row['auto_status'], row['last_error'], row['last_attempt'])
+                if retry is None or retry > datetime.now(timezone.utc):
+                    continue
             youtube = factory_youtube.read_connection(app.state.factory_library.root, row['id'])
             instagram = factory_instagram.read_connection(app.state.factory_library.root, row['id'])
             connected = [platform for platform, ready in (('youtube', bool(youtube.get('refresh_token'))),
-                         ('instagram', bool(instagram.get('access_token')))) if ready]
+                         ('instagram', factory_instagram.connection_active(instagram))) if ready]
             # Without a destination nothing can leave the queue, so do not
             # spend compute or generate an unbounded backlog of skits.
             if not connected:
@@ -119,7 +130,7 @@ async def produce_next(app):
         print(f'Automatic production failed: {type(exc).__name__}')
         message = (str(exc) if isinstance(exc, factory_story.ScriptQualityError) else
                    'The story service is temporarily unavailable after several attempts. Retry production later.'
-                   if isinstance(exc, genai_errors.ServerError) else
+                   if (isinstance(exc, genai_errors.ServerError) or getattr(exc, 'code', None) == 429) else
                    'Automatic production stopped. Check your Gemini key, storage, and server logs, then retry.')
         with jobs_db._conn() as con:
             con.execute("UPDATE factory_auto_state SET status='failed',error=?,updated_at=? WHERE channel_id=?",

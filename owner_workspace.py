@@ -228,10 +228,11 @@ def install(app, password, library):
         return await performance.youtube_retention(library.root, str(channel_id), str(idea_id), revision)
 
     @app.get("/api/factory/channels")
-    def list_factory_channels():
+    def list_factory_channels(summary: bool = False, project: UUID | None = None):
         with jobs_db._conn() as con:
             channels = [dict(row) for row in con.execute(
-                "SELECT * FROM factory_channels ORDER BY created_at DESC, rowid DESC")]
+                "SELECT * FROM factory_channels WHERE (? IS NULL OR id=?) ORDER BY created_at DESC, rowid DESC",
+                (str(project) if project else None, str(project) if project else None))]
             for channel in channels:
                 settings = con.execute("SELECT style,daily_target,publishing_mode FROM factory_project_settings WHERE channel_id=?", (channel['id'],)).fetchone()
                 channel['settings'] = dict(settings) if settings else {'style': '', 'daily_target': 1, 'publishing_mode': 'manual'}
@@ -253,16 +254,33 @@ def install(app, password, library):
                     'available': all(factory_youtube.credentials())}, 'instagram': {
                         'connected': factory_instagram.connection_active(instagram),
                         'username': instagram.get('username'), 'available': all(factory_instagram.credentials())}}
-                auto_state = con.execute('SELECT status,error FROM factory_auto_state WHERE channel_id=?', (channel['id'],)).fetchone()
+                auto_state = con.execute('SELECT status,error,updated_at FROM factory_auto_state WHERE channel_id=?', (channel['id'],)).fetchone()
                 channel['auto_production'] = dict(auto_state) if auto_state else {'status': 'idle', 'error': None}
+                if auto_state:
+                    from factory_autopilot import retry_time
+                    retry = retry_time(auto_state['status'], auto_state['error'], auto_state['updated_at'])
+                    if retry:
+                        channel['auto_production']['retry_at'] = retry.isoformat()
+                if schedule and settings and settings['publishing_mode'] == 'automatic':
+                    from factory_schedule import first_uncovered
+                    platforms = [key for key, value in channel['connections'].items() if value['connected']]
+                    due = first_uncovered(con, channel['id'], json.loads(schedule['times_json']), schedule['timezone'], platforms)
+                    channel['uncovered_at'] = due.isoformat() if due else None
+                if summary:
+                    counts = con.execute("SELECT count(*) AS stories,count(r.idea_id) AS ready FROM factory_ideas i "
+                        "LEFT JOIN factory_scripts s ON s.idea_id=i.id AND s.status='approved' AND i.status='approved' "
+                        "LEFT JOIN factory_renders r ON r.idea_id=i.id AND r.revision=s.revision WHERE i.channel_id=?",
+                        (channel['id'],)).fetchone()
+                    channel.update(dict(counts))
+                    continue
                 channel["ideas"] = [dict(row) for row in con.execute(
                     "SELECT i.*, s.script, s.status AS script_status, s.revision AS script_revision, "
                     "CASE WHEN r.revision=s.revision AND s.status='approved' AND i.status='approved' THEN 1 ELSE 0 END AS video_ready, "
                     "j.status AS render_status, j.error AS render_error, "
                     "CASE WHEN q.revision=s.revision AND s.status='approved' AND i.status='approved' THEN q.status ELSE NULL END AS queue_status, "
-                    "p.status AS youtube_publication_status, p.remote_id AS youtube_video_id, "
+                    "p.status AS youtube_publication_status, p.remote_id AS youtube_video_id, p.updated_at AS youtube_published_at, "
                     "pq.status AS schedule_status, pq.scheduled_at, "
-                    "ip.status AS instagram_publication_status, ip.remote_id AS instagram_media_id, "
+                    "ip.status AS instagram_publication_status, ip.remote_id AS instagram_media_id, ip.updated_at AS instagram_published_at, "
                     "iq.status AS instagram_schedule_status, iq.scheduled_at AS instagram_scheduled_at "
                     "FROM factory_ideas i LEFT JOIN factory_scripts s ON s.idea_id=i.id "
                     "LEFT JOIN factory_renders r ON r.idea_id=i.id "
@@ -354,7 +372,7 @@ def install(app, password, library):
                     "JOIN factory_review_queue q ON q.idea_id=i.id AND q.revision=s.revision "
                     "WHERE i.channel_id=? AND i.status='approved' AND s.status='approved' AND q.status='approved'", (str(channel_id),)).fetchall()
                 for idea in approved:
-                    schedule_approved(con, idea['id'], idea['revision'])
+                    schedule_approved(con, idea['id'], idea['revision'], library.root)
         result = {'style': style, 'daily_target': body.daily_target, 'publishing_mode': body.publishing_mode}
         if times:
             result.update({'schedule_times': times, 'schedule_timezone': zone})
@@ -555,7 +573,7 @@ def install(app, password, library):
                                 (idea_id, revision, video_review, jobs_db._utcnow()))
                     if automatic:
                         from factory_schedule import schedule_approved
-                        schedule_approved(con, idea_id, revision)
+                        schedule_approved(con, idea_id, revision, library.root)
                     status, error = 'completed', None
         except Exception as exc:
             print(f"Skit render failed: {type(exc).__name__}")
@@ -718,7 +736,7 @@ def install(app, password, library):
                         (str(idea_id), body.revision, body.status, jobs_db._utcnow()))
             from factory_schedule import schedule_approved
             if body.status == 'approved':
-                schedule_approved(con, str(idea_id), body.revision)
+                schedule_approved(con, str(idea_id), body.revision, library.root)
             else:
                 con.execute("UPDATE factory_publish_queue SET status='cancelled',updated_at=? WHERE idea_id=? AND revision=? AND status='pending'",
                             (jobs_db._utcnow(), str(idea_id), body.revision))
