@@ -291,7 +291,7 @@ def _art_direction(script):
     return note('Setting'), note('Clue'), int(reveal) - 1 if re.fullmatch(r'[1-9]\d?', reveal) else 0
 
 
-def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None):
+def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None, content_type='mystery_stories'):
     """Generate and retain a small story-specific set; retries reuse completed images."""
     import base64
     import binascii
@@ -330,8 +330,9 @@ def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None)
                                   'फोन': 'telephone', 'घड़ी': 'clock', 'फूल': 'flower', 'फ्लैट': 'apartment'}
                 scene_terms.extend(value for word, value in legacy_objects.items() if word in script)
                 setting = setting or ', '.join(scene_terms[:5]) or 'an atmospheric interior at night'
-                prompt = ("Cinematic illustrated animation film still, moody mystery, rich detail, "
-                          "dramatic amber and midnight blue lighting, vertical portrait framing. "
+                visual_note = re.search(r'^\s*\[Visual:\s*([^\]\n]{1,220})\]\s*$', script, re.I | re.M)
+                visual = (visual_note.group(1).strip() if visual_note else 'cinematic illustrated animation film still') if content_type == 'custom_stories' else 'Cinematic illustrated animation film still, moody mystery, rich detail, dramatic amber and midnight blue lighting'
+                prompt = (visual + ", vertical portrait framing. "
                           + ((f"One adult {_voice_presentation(voice_settings, index)}, expressive close-up, no other people. ") if speaker else
                              f"Close-up of {clue or 'an important object in the setting'}, no people. ")
                           + f"Setting elements: {setting}. "
@@ -433,12 +434,12 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
     background.paste(inset, ((720 - inset.width) // 2, (1280 - inset.height) // 2))
     background.save(path)
 
-def _comic_caption_overlay(path, title, speaker, caption):
+def _comic_caption_overlay(path, title, speaker, caption, content_type='mystery_stories'):
     """Keep the text fixed while the image behind it moves."""
     image = Image.new('RGBA', (720, 1280), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     _rounded(draw, (72, 150, 594, 239), 14, (12, 19, 28, 220))
-    draw.text((92, 164), 'MYSTERY / FICTION', font=_font(18), fill='#e6bb77')
+    draw.text((92, 164), 'FICTION' if content_type == 'custom_stories' else 'MYSTERY / FICTION', font=_font(18), fill='#e6bb77')
     title_font = _font(29)
     label = title.strip()
     while label and draw.textlength(label, font=title_font) > 475:
@@ -455,7 +456,7 @@ def _comic_caption_overlay(path, title, speaker, caption):
     image.save(path)
 
 
-def _render_comic_segment(ffmpeg, temp, index, speaker, title, captions, caption_positions, wav, artwork, output, reveal=0):
+def _render_comic_segment(ffmpeg, temp, index, speaker, title, captions, caption_positions, wav, artwork, output, reveal=0, content_type='mystery_stories'):
     with wave.open(str(wav), 'rb') as voice:
         duration = voice.getnframes() / voice.getframerate() + .125
     fps = 24
@@ -467,7 +468,7 @@ def _render_comic_segment(ffmpeg, temp, index, speaker, title, captions, caption
     overlays = []
     for caption_index, caption in enumerate(captions):
         overlay = temp / f'{index}-caption-{caption_index}.png'
-        _comic_caption_overlay(overlay, title, speaker, caption)
+        _comic_caption_overlay(overlay, title, speaker, caption, content_type)
         overlays.append(overlay)
     command = [ffmpeg, '-v', 'error', '-y']
     for source in sources:
@@ -645,10 +646,10 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
             if key not in speakers:
                 speakers[key] = len(speakers)
                 cast.append((speaker, speakers[key]))
-        if visual_style not in {'illustrated', 'motion_comic'} or (visual_style == 'motion_comic' and content_type != 'mystery_stories'):
+        if visual_style not in {'illustrated', 'motion_comic'} or (visual_style == 'motion_comic' and content_type not in {'mystery_stories', 'custom_stories'}) or (content_type == 'custom_stories' and visual_style != 'motion_comic'):
             raise RenderQualityError('Unsupported visual style for this project.')
         art_dir = output.parent / _artwork_folder(original_script, voice_settings)
-        artwork = _generate_comic_art(script, cast, image_credentials, art_dir, voice_settings) if visual_style == 'motion_comic' else {}
+        artwork = _generate_comic_art(script, cast, image_credentials, art_dir, voice_settings, content_type) if visual_style == 'motion_comic' else {}
         inputs = [script, voice_settings, content_type, visual_style, speech_command, ffmpeg_command,
                   hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                   [hashlib.sha256(path.read_bytes()).hexdigest() for path in artwork.values()]]
@@ -710,7 +711,7 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
             caption_positions.append(len(captions) - 1)
             if artwork:
                 _render_comic_segment(ffmpeg_command, temp, idx, speaker, title, captions,
-                                      caption_positions, wav, artwork, segment, reveal=reveal)
+                                      caption_positions, wav, artwork, segment, reveal=reveal, content_type=content_type)
                 _save_stage(segment, stage / segment.name)
                 segments.append(segment)
                 continue

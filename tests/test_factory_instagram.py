@@ -12,6 +12,12 @@ import jobs_db
 from owner_workspace import ClipLibrary, install
 
 
+@pytest.fixture(autouse=True)
+def configured_instagram_urls(monkeypatch):
+    monkeypatch.setenv('INSTAGRAM_OAUTH_REDIRECT_URI', 'https://workspace.example/api/factory/instagram/callback')
+    monkeypatch.setenv('FACTORY_PUBLIC_SITE_URL', 'https://workspace.example')
+
+
 def test_unified_login_uses_assigned_instagram_account(tmp_path, monkeypatch):
     monkeypatch.setattr(jobs_db, '_DB_PATH', str(tmp_path / 'jobs.db'))
     monkeypatch.setenv('INSTAGRAM_APP_ID', '123')

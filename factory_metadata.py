@@ -11,8 +11,12 @@ logger = logging.getLogger(__name__)
 
 def _fallback(script, platform, content_type="workplace_skits"):
     match = re.search(r'^\s*Title:\s*(.+)$', script, re.I | re.M)
-    title = re.sub(r'\s+', ' ', match.group(1)).strip(' "\'') if match else ('A fictional mystery' if content_type == 'mystery_stories' else 'An office comedy skit')
+    title = re.sub(r'\s+', ' ', match.group(1)).strip(' "\'') if match else ('A fictional mystery' if content_type == 'mystery_stories' else 'An animated story' if content_type == 'custom_stories' else 'An office comedy skit')
     title = title[:75].rsplit(' ', 1)[0] if len(title) > 75 else title
+    if content_type == 'custom_stories':
+        if platform == 'youtube':
+            return {'title': title + ' #Shorts', 'description': f'{title}. An original fictional animated story.\n\n#Story #Fiction #Shorts'}
+        return {'caption': f'{title} — an original fictional animated story.\n\n#Story #Fiction #Animation'}
     if content_type == 'mystery_stories':
         if platform == 'youtube':
             return {'title': title + ' #Shorts', 'description': f'{title}. An original fictional animated mystery.\n\n#Mystery #Fiction #Shorts'}

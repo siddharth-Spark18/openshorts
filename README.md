@@ -60,7 +60,17 @@ Self-hosting is genuinely free and always will be. It costs you a machine, your 
 
 ## Private single-owner deployment
 
-For a password-protected workspace on your own AWS host, follow the [private setup guide](docs/private-workspace.md). It includes persistent clip storage, downloads and deletion, and a YouTube import fallback.
+To run the password-protected workspace locally or on your own server, install Docker with Compose, then run:
+
+```bash
+git clone https://github.com/siddharth-Spark18/openshorts.git
+cd openshorts
+cp .env.example .env
+# Set OWNER_PASSWORD in .env before starting.
+docker compose -f docker-compose.private.yml up --build -d
+```
+
+Open `http://localhost:5175` on the Docker host. For a remote server, use an SSH tunnel as described in the [private setup guide](docs/private-workspace.md). The [content factory guide](docs/content-factory.md) covers optional voices, story generation and publishing connections. The first build downloads models and can take time. Keep Docker volumes when upgrading to preserve your projects and files.
 
 ## 3 Tools in 1 Platform
 
@@ -213,18 +223,20 @@ Self-hosting OpenShorts is free. You provide the machine and you only pay for th
 
 ---
 
-## Getting Started
+## Development setup
+
+For the password-protected self-hosted workspace, use the private deployment steps above. The following development setup exposes development services and is intended for a trusted local machine.
 
 ### 1. Clone
 ```bash
-git clone https://github.com/mutonby/openshorts.git
+git clone https://github.com/siddharth-Spark18/openshorts.git
 cd openshorts
 ```
 
 ### 2. Configure (optional)
 ```bash
 cp .env.example .env
-# Edit .env with your AWS keys for S3 backup
+# Add optional service credentials to .env as needed.
 ```
 
 ### 3. Launch

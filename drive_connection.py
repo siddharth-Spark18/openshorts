@@ -15,8 +15,11 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 SCOPE = "https://www.googleapis.com/auth/drive.file"
-CALLBACK = "https://openshorts-dev.duckdns.org/api/drive/callback"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
+
+
+def redirect_uri():
+    return os.getenv("DRIVE_OAUTH_REDIRECT_URI", "").strip() or "http://localhost:5175/api/drive/callback"
 
 
 async def refresh_access_token(data):
@@ -82,7 +85,7 @@ def install(app, library):
         verifier = secrets.token_urlsafe(64)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         pending[state] = (time.monotonic(), request.cookies.get("openshorts_owner"), verifier)
-        params = {"client_id": client, "redirect_uri": CALLBACK, "response_type": "code",
+        params = {"client_id": client, "redirect_uri": redirect_uri(), "response_type": "code",
                   "scope": SCOPE, "access_type": "offline", "prompt": "consent",
                   "state": state, "code_challenge": challenge, "code_challenge_method": "S256"}
         return RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params))
@@ -98,7 +101,7 @@ def install(app, library):
         async with httpx.AsyncClient(timeout=20) as http:
             response = await http.post(TOKEN_URL, data={
                 "code": code, "client_id": client, "client_secret": secret,
-                "redirect_uri": CALLBACK, "grant_type": "authorization_code", "code_verifier": record[2],
+                "redirect_uri": redirect_uri(), "grant_type": "authorization_code", "code_verifier": record[2],
             })
         if response.status_code != 200 or not response.json().get("refresh_token"):
             raise HTTPException(502, "Google did not provide offline access. Connect again.")

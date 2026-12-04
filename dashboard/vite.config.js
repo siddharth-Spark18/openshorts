@@ -32,8 +32,7 @@ export default defineConfig({
   server: {
     allowedHosts: [
       'openshorts.app',
-      'www.openshorts.app',
-      'openshorts-dev.duckdns.org'
+      'www.openshorts.app'
     ],
     proxy: {
       '/api': { target: backend, changeOrigin: true },

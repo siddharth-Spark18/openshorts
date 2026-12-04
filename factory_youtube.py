@@ -31,7 +31,7 @@ def credentials():
 
 
 def redirect_uri():
-    return os.getenv('YOUTUBE_OAUTH_REDIRECT_URI', 'https://openshorts-dev.duckdns.org/api/factory/youtube/callback').strip()
+    return os.getenv('YOUTUBE_OAUTH_REDIRECT_URI', '').strip() or 'http://localhost:5175/api/factory/youtube/callback'
 
 
 def read_connection(root, channel_id):
@@ -158,7 +158,7 @@ def install(app, library):
         upload_started = False
         try:
             import factory_metadata
-            metadata = await asyncio.to_thread(factory_metadata.generate, row['idea'], row['script'], 'youtube', **({'content_type': 'mystery_stories'} if row['content_type'] == 'mystery_stories' else {}))
+            metadata = await asyncio.to_thread(factory_metadata.generate, row['idea'], row['script'], 'youtube', **({'content_type': row['content_type']} if row['content_type'] in {'mystery_stories', 'custom_stories'} else {}))
             client_id, client_secret = credentials()
             if not client_id or not client_secret:
                 raise ValueError('YouTube credentials are not configured')

@@ -1,10 +1,12 @@
 # Run a private OpenShorts workspace
 
-Use this configuration for one person on a Docker host. The dashboard, API, rendered videos, and clip library share one password. Each browser signs in for up to 12 hours. Restarting the backend signs all sessions out.
+Use this configuration for one person on a Docker host. The dashboard, API, rendered videos, and clip library share one password. Each browser signs in for up to 12 hours. Restarting the backend signs all sessions out. Install Docker with Compose, allow time and disk space for the first image build and model downloads, and keep the host running for automatic publishing.
 
 ## Start the workspace
 
-From the checkout on the server, add `OWNER_PASSWORD` to the server's untracked `.env` with a long password you choose. Use single quotes around passwords containing literal dollar signs. Set `GEMINI_API_KEY` there or enter it in Settings after signing in. Upload-Post credentials are needed only for publishing.
+From the checkout, copy `.env.example` to `.env` and add `OWNER_PASSWORD` with a long password you choose. Use single quotes around passwords containing literal dollar signs. Set `GEMINI_API_KEY` there or enter it in Settings after signing in. Optional features require their own credentials. Set `ENABLE_MITHI=1` before building to include Hindi voices.
+
+When upgrading an existing installation, set `DRIVE_OAUTH_REDIRECT_URI`, `YOUTUBE_OAUTH_REDIRECT_URI`, `INSTAGRAM_OAUTH_REDIRECT_URI`, and `FACTORY_PUBLIC_SITE_URL` to your existing registered addresses before recreating the backend. Earlier versions used a deployment-specific default. Existing saved connections remain in the library volume.
 
 ```sh
 docker compose -f docker-compose.private.yml up --build -d
@@ -16,7 +18,7 @@ Use this file by itself. Stop a previously running development stack before swit
 ssh -N -L 5175:127.0.0.1:5175 YOUR_SSH_USER@YOUR_AWS_HOST
 ```
 
-Open [your private workspace](http://127.0.0.1:5175). To rotate the password, edit the server's `.env` and run the Compose command again.
+Open [your private workspace](http://localhost:5175). Use the same hostname for sign-in and OAuth callbacks. To rotate the password, edit the server's `.env` and run the Compose command again.
 
 ## Manage clips
 
@@ -53,13 +55,13 @@ The Settings page can connect a Google account and select a folder with Google P
 In Google Cloud, enable the Google Drive API and Google Picker API. Configure an OAuth web client with this authorized JavaScript origin:
 
 ```text
-https://openshorts-dev.duckdns.org
+http://localhost:5175
 ```
 
 Add this authorized redirect URI:
 
 ```text
-https://openshorts-dev.duckdns.org/api/drive/callback
+http://localhost:5175/api/drive/callback
 ```
 
 Create a browser API key for Picker and restrict it to the Picker API and this website origin. Add your Google account as an OAuth test user if the application is in testing. Add these settings to the server's private `.env`:
@@ -68,9 +70,10 @@ Create a browser API key for Picker and restrict it to the Picker API and this w
 DRIVE_CLIENT_ID='your-web-client-id'
 DRIVE_CLIENT_SECRET='your-client-secret'
 DRIVE_PICKER_API_KEY='your-picker-api-key'
+DRIVE_OAUTH_REDIRECT_URI='http://localhost:5175/api/drive/callback'
 ```
 
-Recreate the backend with Docker Compose, sign out and back into OpenShorts, then use **Settings → Google Drive** to authorize and choose the folder. The refresh token is stored with owner-only permissions in the persistent library volume. Disconnect removes the local token. You can also revoke access in your Google account.
+For a public deployment, replace the localhost origin and redirect with your own HTTPS origin and its `/api/drive/callback` path in both Google Cloud and `.env`. Recreate the backend with Docker Compose, sign out and back into OpenShorts, then use **Settings → Google Drive** to authorize and choose the folder. The refresh token is stored with owner-only permissions in the persistent library volume. Disconnect removes the local token. You can also revoke access in your Google account.
 
 ## Source video statistics
 

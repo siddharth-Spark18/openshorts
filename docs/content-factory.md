@@ -1,5 +1,7 @@
 # Content factory setup
 
+Choose **Custom stories** when creating a project to use your own genre, tone, setting and illustration direction. The project prompt guides idea generation and scripts, and the generated visual direction guides motion-comic artwork. Custom stories currently use the motion-comic renderer and require Cloudflare Workers AI credentials. Existing workplace and mystery projects retain their original presets. Changing the direction affects future generations; existing scripts and renders retain their saved content.
+
 Each factory project has its own account connections, creative direction, daily target and publishing mode. Manual mode requires review. Automatic mode creates original workplace skits and publishes approved output without a further review, spaced across the connected accounts. The CPU renderer uses a two-character illustrated office scene with speaker highlighting, simple mouth, hand and blink animation, and captions over the scene. It is not a photorealistic or full character-animation system. Re-render existing skits to use the updated graphics.
 
 ## Google Cloud voices
@@ -8,11 +10,11 @@ Enable the Cloud Text-to-Speech API and billing in a Google Cloud project, then 
 
 ## YouTube
 
-The private deployment can reuse `DRIVE_CLIENT_ID` and `DRIVE_CLIENT_SECRET`. Alternatively set `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET`. Enable the YouTube Data API for that Google Cloud project and add the exact authorized redirect URI configured in `YOUTUBE_OAUTH_REDIRECT_URI` (default `https://openshorts-dev.duckdns.org/api/factory/youtube/callback`). In the factory project, connect the intended YouTube channel and grant the requested upload and channel-read permissions. Connecting Drive does not authorize YouTube.
+The private deployment can reuse `DRIVE_CLIENT_ID` and `DRIVE_CLIENT_SECRET`. Alternatively set `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET`. Enable the YouTube Data API for that Google Cloud project and add the exact authorized redirect URI configured in `YOUTUBE_OAUTH_REDIRECT_URI` (default `http://localhost:5175/api/factory/youtube/callback`). For a public deployment, configure your HTTPS origin and matching callback. In the factory project, connect the intended YouTube channel and grant the requested upload and channel-read permissions. Connecting Drive does not authorize YouTube.
 
 ## Instagram
 
-An Instagram professional account and a Meta app with Instagram Login are required. Set `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_OAUTH_REDIRECT_URI` (default `https://openshorts-dev.duckdns.org/api/factory/instagram/callback`). Configure the same redirect in Meta's app dashboard and add the Instagram account to the app. `FACTORY_PUBLIC_SITE_URL` must be the externally reachable HTTPS origin of this deployment. Meta fetches the selected video through a random, temporary link, which expires and is revoked after processing.
+An Instagram professional account and a Meta app with Instagram Login are required. Set `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_OAUTH_REDIRECT_URI` to your HTTPS origin followed by `/api/factory/instagram/callback`. Configure the same redirect in Meta's app dashboard and add the Instagram account to the app. `FACTORY_PUBLIC_SITE_URL` must be the externally reachable HTTPS origin of this deployment. Meta fetches the selected video through a random, temporary link, which expires and is revoked after processing.
 
 ## Operations
 

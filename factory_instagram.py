@@ -32,12 +32,12 @@ def connection_active(connection):
 
 
 def redirect_uri():
-    return os.getenv('INSTAGRAM_OAUTH_REDIRECT_URI', 'https://openshorts-dev.duckdns.org/api/factory/instagram/callback').strip()
+    return os.getenv('INSTAGRAM_OAUTH_REDIRECT_URI', '').strip()
 
 
 def public_site():
     from urllib.parse import urlsplit
-    value = os.getenv('FACTORY_PUBLIC_SITE_URL', 'https://openshorts-dev.duckdns.org').strip().rstrip('/')
+    value = os.getenv('FACTORY_PUBLIC_SITE_URL', '').strip().rstrip('/')
     parts = urlsplit(value)
     if parts.scheme != 'https' or not parts.hostname or parts.username or parts.password or parts.path or parts.query or parts.fragment:
         raise ValueError('An HTTPS public site URL is required')
@@ -93,8 +93,8 @@ def install(app, library):
     @app.get('/api/factory/channels/{channel_id}/instagram/connect')
     def connect(channel_id: UUID, request: Request):
         client, secret = credentials()
-        if not client or not secret:
-            raise HTTPException(503, 'Instagram app credentials are not configured on the server.')
+        if not client or not secret or not redirect_uri():
+            raise HTTPException(503, 'Instagram app credentials and redirect URI are not configured on the server.')
         with jobs_db._conn() as con:
             if not con.execute('SELECT 1 FROM factory_channels WHERE id=?', (str(channel_id),)).fetchone():
                 raise HTTPException(404, 'Project not found.')
@@ -236,7 +236,7 @@ def install(app, library):
         digest = hashlib.sha256(token_value.encode()).hexdigest()
         try:
             import factory_metadata
-            metadata = await asyncio.to_thread(factory_metadata.generate, row['idea'], row['script'], 'instagram', **({'content_type': 'mystery_stories'} if row['content_type'] == 'mystery_stories' else {}))
+            metadata = await asyncio.to_thread(factory_metadata.generate, row['idea'], row['script'], 'instagram', **({'content_type': row['content_type']} if row['content_type'] in {'mystery_stories', 'custom_stories'} else {}))
             base = public_site()
             async with httpx.AsyncClient(timeout=httpx.Timeout(30, connect=15), follow_redirects=False) as http:
                 if connection.get('auth_mode') != 'unified' and connection['expires_at'] - time.time() < 14 * 86400 and time.time() - connection.get('issued_at', 0) >= 86400:
