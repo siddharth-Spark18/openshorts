@@ -6414,6 +6414,9 @@ def layout_env(requested):
     env = {}
     for name in requested or []:
         key = str(name).strip().lower()
+        if key == 'gaming_fill':
+            env.update({'GAMING_LAYOUT': '1', 'GAMING_LAYOUT_STYLE': 'fill'})
+            continue
         if key == "auto":
             env["AUTO_LAYOUT"] = "1"
             continue
@@ -6908,7 +6911,7 @@ async def process_endpoint(
                            topup=jobs[job_id]['topup'])
 
     if owner_library:
-        retry_keys = ("GAMING_LAYOUT", "AUTO_LAYOUT", "SPLIT_LAYOUT", "SCREENCAST_LAYOUT", "SPEAKER_CUT",
+        retry_keys = ("GAMING_LAYOUT", "GAMING_LAYOUT_STYLE", "AUTO_LAYOUT", "SPLIT_LAYOUT", "SCREENCAST_LAYOUT", "SPEAKER_CUT",
                       "PUNCH_IN", "SPEAKER_SIGNAL", "AUTO_HOOK", "AUTO_HOOK_STYLE",
                       "AUTO_CAPTIONS", "CLIP_TARGET_MIN", "CLIP_TARGET_MAX",
                       "CLIP_MIN_SECONDS", "CLIP_MAX_SECONDS")

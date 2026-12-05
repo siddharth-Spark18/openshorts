@@ -101,6 +101,25 @@ def test_scoring_fills_the_shortlist_it_targets(monkeypatch):
     assert len(detail_windows) == 8
 
 
+def test_reaction_hints_reach_score_and_detail_passes(monkeypatch):
+    prompts = []
+    def fake_stage(client, model, prompt, schema):
+        prompts.append(prompt)
+        if schema is main.gemini_worker.ScoreResponse:
+            payload = json.loads(prompt.split('WINDOWS_JSON:')[-1].split('Return only:')[0])
+            return {'windows': [{'id': w['id'], 'start': w['start'], 'end': w['end'],
+                                 'score': 80, 'reason': 'test'} for w in payload]}, None
+        return {'shorts': []}, None
+    monkeypatch.setattr(main, '_run_gemini_stage', fake_stage)
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setattr(main.genai, 'Client', lambda api_key=None: object())
+    main.get_viral_clips(_transcript(), 600, reaction_peaks=[32])
+    score = [p for p in prompts if 'WINDOWS_JSON:' in p and 'CANDIDATE_WINDOWS_JSON:' not in p]
+    detail = [p for p in prompts if 'CANDIDATE_WINDOWS_JSON:' in p]
+    assert any('audio_reaction_seconds' in p and '32' in p for p in score)
+    assert any('audio_reaction_seconds' in p and '32' in p for p in detail)
+
+
 # --- a long source: one detail call per stretch, clips from all of it ---------
 
 def _run_long(monkeypatch, minutes, per_window=1):

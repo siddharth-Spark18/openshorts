@@ -2023,7 +2023,13 @@ def _render_clip(input_video, final_output_video, output_format,
             and not force_strategy and not crop_overrides):
         import gaming_layout
         if gaming_layout.is_landscape(input_video):
-            return gaming_layout.render(input_video, final_output_video)
+            if os.environ.get('GAMING_LAYOUT_STYLE') == 'fill':
+                rendered = gaming_layout.render(input_video, final_output_video, style='fill')
+            else:
+                rendered = gaming_layout.render(input_video, final_output_video)
+            if rendered and watermark:
+                apply_watermark(final_output_video)
+            return rendered
         print("   🎮 Source is already vertical; keeping its existing framing.")
     aspect = 1.0 if output_format == "square" else ASPECT_RATIO
     return process_video_to_vertical(input_video, final_output_video, aspect_ratio=aspect,
@@ -2703,7 +2709,21 @@ def score_batch_size():
     return 3 if llm_backend.active() else 8
 
 
-def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
+def gaming_reaction_hints(path):
+    """Best-effort audio hints for explicitly selected gaming jobs."""
+    if os.environ.get('GAMING_LAYOUT') != '1':
+        return {}
+    try:
+        from audio_reactions import find_reactions
+        peaks = find_reactions(path)
+        print(f'   🔊 Found {len(peaks)} possible audio reactions.')
+        return {'reaction_peaks': peaks}
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        print(f'   ℹ️ Audio reaction analysis unavailable ({type(exc).__name__}); continuing with transcript.')
+        return {}
+
+
+def get_viral_clips(transcript_result, video_duration, viewer_clips=None, reaction_peaks=None):
     """Two-pass clip selection: score transcript windows, then detail the best.
 
     Windowing gives even coverage on long videos (a single call over the whole
@@ -2763,6 +2783,8 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
         # than ~30 min. See clip_selection.score_batches.
         target = shortlist_target(video_duration)
         heat = twitch_signals.window_heat(windows, viewer_clips) if viewer_clips else {}
+        import audio_reactions
+        reactions = audio_reactions.peaks_by_window(windows, reaction_peaks or [])
         if heat:
             print(f"   👀 Viewer clips fall in {len(heat)} window(s).")
 
@@ -2775,13 +2797,20 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
                     item["viewers_clipped"] = h["clips"]
                     item["viewer_clip_views"] = h["views"]
                     item["viewer_moments"] = h["spans"][:5]
+                if w['id'] in reactions:
+                    item['audio_reaction_seconds'] = reactions[w['id']][:5]
+                    item['audio_reaction_note'] = 'Loudness peaks may be game audio or music, not proof of a good clip.'
                 out.append(item)
             return out
 
         def _score_prompt(ws):
-            return gemini_worker.SCORE_PROMPT_TEMPLATE.format(
+            prompt = gemini_worker.SCORE_PROMPT_TEMPLATE.format(
                 video_duration=video_duration, language=language,
                 windows_json=json.dumps(_payload(ws), ensure_ascii=False))
+            if os.environ.get('GAMING_LAYOUT') == '1':
+                prompt = ('This source is gaming footage. Consider reactions, gameplay-related dialogue and a clear payoff. '
+                          'Audio peaks are only hints and can be game sound or music; do not invent visual events.\n' + prompt)
+            return prompt
 
         for batch in score_batches(windows, SCORE_BATCH):
             scored.extend(_run_stage_split(
@@ -2802,6 +2831,10 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             added = [w["id"] for w in shortlist if w["id"] not in before]
             if added:
                 print(f"   👀 Promoted {len(added)} window(s) viewers clipped: {added}")
+        if reactions:
+            ranked = [by_id[w['id']] for w in scored if w.get('id') in by_id] or windows
+            shortlist = audio_reactions.promote_reaction_window(shortlist, ranked, reactions, heat, target)
+            print(f"   🔊 Audio reaction hints in {len(reactions)} window(s).")
         print(f"   Shortlisted {len(shortlist)} window(s) for detail.")
 
         # --- Pass 2: detailed clip extraction on the shortlist ---
@@ -2818,11 +2851,15 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             # A split batch keeps the full clip-count band: a short list can
             # still hold the best clips, and the model returns fewer anyway.
             def build(ws):
-                return gemini_worker.DETAIL_PROMPT_TEMPLATE.format(
+                prompt = gemini_worker.DETAIL_PROMPT_TEMPLATE.format(
                     video_duration=video_duration, language=language,
                     min_clips=lo, max_clips=hi,
                     min_secs=min_secs, max_secs=max_secs,
                     windows_json=json.dumps(_payload(ws), ensure_ascii=False))
+                if os.environ.get('GAMING_LAYOUT') == '1':
+                    prompt = ('This source is gaming footage. Preserve the setup and reaction around a memorable moment. '
+                              'Use the transcript and available signals as evidence; do not invent gameplay outcomes.\n' + prompt)
+                return prompt
             return build
 
         shorts = []
@@ -3270,7 +3307,8 @@ if __name__ == '__main__':
                 early["transcript"] = t
                 if audio_duration and not speech_is_sparse(t, audio_duration):
                     early["clips"] = get_viral_clips(t, audio_duration,
-                                                     viewer_clips=viewer_clips)
+                                                     viewer_clips=viewer_clips,
+                                                     **gaming_reaction_hints(audio_path))
             except Exception as e:
                 print(f"   ℹ️ Early transcription skipped ({type(e).__name__}: {e}).")
                 early["transcript"] = early["clips"] = None
@@ -3502,7 +3540,8 @@ if __name__ == '__main__':
             print("♻️ Using the clips Gemini picked while the video downloaded.")
             clips_data = early_clips
         elif transcript is not None:
-            clips_data = get_viral_clips(transcript, duration, viewer_clips=viewer_clips)
+            clips_data = get_viral_clips(transcript, duration, viewer_clips=viewer_clips,
+                                         **gaming_reaction_hints(input_video))
         else:
             clips_data = get_visual_clips(input_video, duration, viewer_clips=viewer_clips)
 

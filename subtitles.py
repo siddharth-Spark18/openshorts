@@ -186,16 +186,21 @@ def _collect_word_blocks(transcript, clip_start, clip_end, max_chars=20, max_dur
     flat_words = merge_continuation_words(flat_words)
 
     offset = caption_offset_seconds()
+    clip_duration = max(0.0, clip_end - clip_start)
     words = []
     for word_info in flat_words:
         if word_info.get('end', 0) > clip_start and word_info.get('start', 0) < clip_end:
             cleaned_word = _normalize_subtitle_word(word_info.get('word', ''))
             if not cleaned_word:
                 continue
+            start = min(clip_duration, max(0, word_info['start'] - clip_start + offset))
+            end = min(clip_duration, max(0, word_info['end'] - clip_start + offset))
+            if end <= start:
+                continue
             words.append({
                 'word': cleaned_word,
-                'start': max(0, word_info['start'] - clip_start + offset),
-                'end': max(0, word_info['end'] - clip_start + offset),
+                'start': start,
+                'end': end,
             })
 
     blocks = []

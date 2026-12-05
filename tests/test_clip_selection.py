@@ -90,6 +90,19 @@ class TestSnapClipToWords:
         start, end = snap_clip_to_words(0.0, 59.9, words, 80.0)
         assert end - start <= 60.0
 
+    def test_duration_repair_does_not_cut_into_following_word(self):
+        words = [_word('first', 0.0, 1.0), _word('last', 14.6, 15.1),
+                 _word('next', 15.12, 15.8)]
+        start, end = snap_clip_to_words(0, 14.8, words, 30, min_duration=15)
+        assert end - start >= 15
+        assert 15.1 <= end < 15.12
+
+    def test_end_prefers_a_nearby_natural_pause(self):
+        words = [_word('start', 0, 0.5), _word('thought', 14.5, 15.0),
+                 _word('next', 15.6, 15.8), _word('phrase', 15.82, 16.0)]
+        _, end = snap_clip_to_words(0, 15.55, words, 30, min_duration=5)
+        assert 15.0 <= end < 15.6
+
 
 class TestPricing:
     def test_known_models(self):

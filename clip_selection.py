@@ -474,6 +474,13 @@ def snap_clip_to_words(start, end, words, video_duration,
     starts = [float(w.get("s", 0)) for w in words]
     ends = [float(w.get("e", 0)) for w in words]
 
+    def end_with_tail(word_end, limit):
+        # Never let padding enter the next spoken word, including when a
+        # duration constraint forces us to select a different boundary.
+        next_start = min((s for s in starts if s >= word_end), default=None)
+        tail = max_tail if next_start is None else min(max_tail, (next_start - word_end) / 2)
+        return min(word_end + tail, limit, float(video_duration))
+
     # START: snap to the nearest word start, then lead into the silence before it.
     new_start = float(start)
     candidates = [s for s in starts if abs(s - new_start) <= search_window]
@@ -492,27 +499,32 @@ def snap_clip_to_words(start, end, words, video_duration,
     candidates = [e for e in ends if abs(e - new_end) <= search_window]
     if candidates:
         word_end = min(candidates, key=lambda e: abs(e - new_end))
-        next_starts = [s for s in starts if s >= word_end]
-        if next_starts:
-            gap = max(0.0, min(next_starts) - word_end)
-            tail = min(max_tail, gap / 2)
-        else:
-            tail = max_tail
-        new_end = min(float(video_duration), word_end + tail)
+        # Prefer a nearby natural pause when it needs only a small change to
+        # the proposed endpoint. This avoids ending in the middle of a rapid
+        # phrase while keeping the selected moment close to the model's cut.
+        nearest_distance = abs(word_end - new_end)
+        pauses = []
+        for candidate in candidates:
+            next_start = min((s for s in starts if s >= candidate), default=None)
+            if (next_start is not None and next_start - candidate >= 0.35
+                    and abs(candidate - new_end) <= nearest_distance + 0.35):
+                pauses.append(candidate)
+        if pauses:
+            word_end = min(pauses, key=lambda e: abs(e - new_end))
+        new_end = end_with_tail(word_end, float(video_duration))
 
     # Repair duration bounds while staying on word boundaries.
     if new_end - new_start < min_duration:
         target = new_start + min_duration
         later = sorted(e for e in ends if e >= target)
         if later and later[0] - new_start <= max_duration:
-            new_end = min(float(video_duration), later[0] + 0.2)
+            new_end = end_with_tail(later[0], new_start + max_duration)
         else:
             return original
     if new_end - new_start > max_duration:
         target = new_start + max_duration
         earlier = [e for e in ends if new_start < e <= target]
-        new_end = (max(earlier) + 0.2) if earlier else target
-        new_end = min(new_end, new_start + max_duration, float(video_duration))
+        new_end = end_with_tail(max(earlier), target) if earlier else min(target, float(video_duration))
 
     if new_end <= new_start or new_end - new_start < min_duration:
         return original

@@ -23,6 +23,15 @@ def test_gaming_filter_keeps_full_game_and_camera_panels():
     assert '[s0]scale=1080:608' in two
 
 
+def test_fill_layout_crops_game_and_repositions_camera():
+    graph = gaming_layout.filtergraph(1920, 1080, [(0, 700, 400, 380)], 'fill')
+    assert 'force_original_aspect_ratio=increase,crop=1080:1920' in graph
+    assert '[face]crop=400:380:0:700' in graph
+    assert 'overlay=48:180' in graph
+    without_camera = gaming_layout.filtergraph(1920, 1080, [], 'fill')
+    assert '[face]' not in without_camera
+
+
 @pytest.mark.skipif(not shutil.which('ffmpeg'), reason='ffmpeg unavailable')
 def test_gaming_render_preserves_audio_and_marks_layout(tmp_path, monkeypatch):
     source = tmp_path / 'source.mp4'
@@ -43,6 +52,7 @@ def test_gaming_layout_can_be_selected_per_job():
     import app
     assert app.layout_env(['gaming'])['GAMING_LAYOUT'] == '1'
     assert 'GAMING_LAYOUT' not in app.layout_env(['none'])
+    assert app.layout_env(['gaming_fill']) == {'GAMING_LAYOUT': '1', 'GAMING_LAYOUT_STYLE': 'fill'}
 
 
 @pytest.mark.asyncio
@@ -72,7 +82,7 @@ def test_camera_detector_initializes_lazy_face_model(monkeypatch):
     fake_main.detect_face_candidates = initialize
     monkeypatch.setitem(sys.modules, 'main', fake_main)
     monkeypatch.setattr(screencast_layout, 'detect_faces_full_res',
-                        lambda frame: [{'box': [100, 650, 100, 100], 'score': 10000}]
+                        lambda frame: ([{'box': [100, 650, 100, 100], 'score': 10000}] if frame.shape[1] == 1920 else [])
                         if fake_main.face_detection else (_ for _ in ()).throw(AssertionError('not initialized')))
     class Capture:
         def __init__(self, path): pass
@@ -85,3 +95,29 @@ def test_camera_detector_initializes_lazy_face_model(monkeypatch):
         def release(self): pass
     monkeypatch.setattr(cv2, 'VideoCapture', Capture)
     assert len(gaming_layout.detect_cameras('unused')) == 1
+
+
+def test_camera_detector_accepts_stable_upper_edge_and_rejects_vertical_motion(monkeypatch):
+    import sys
+    import types
+    import numpy as np
+    import cv2
+    import screencast_layout
+    monkeypatch.setitem(sys.modules, 'main', types.SimpleNamespace(face_detection=object()))
+    class Capture:
+        def __init__(self, path): pass
+        def isOpened(self): return True
+        def get(self, prop):
+            return {cv2.CAP_PROP_FRAME_COUNT: 100, cv2.CAP_PROP_FRAME_WIDTH: 1920,
+                    cv2.CAP_PROP_FRAME_HEIGHT: 1080}.get(prop, 0)
+        def set(self, prop, value): pass
+        def read(self): return True, np.zeros((1080, 1920, 3), dtype=np.uint8)
+        def release(self): pass
+    monkeypatch.setattr(cv2, 'VideoCapture', Capture)
+    monkeypatch.setattr(screencast_layout, 'detect_faces_full_res',
+                        lambda frame: [{'box': [100, 200, 100, 100], 'score': 10000}] if frame.shape[1] == 1920 else [])
+    assert len(gaming_layout.detect_cameras('unused')) == 1
+    positions = iter([100, 350, 100, 350, 100, 350])
+    monkeypatch.setattr(screencast_layout, 'detect_faces_full_res',
+                        lambda frame: [{'box': [100, next(positions), 100, 100], 'score': 10000}] if frame.shape[1] == 1920 else [])
+    assert gaming_layout.detect_cameras('unused') == []

@@ -9,6 +9,19 @@ import pytest
 subtitles = pytest.importorskip("subtitles")
 
 
+def test_caption_times_stay_within_the_clip(monkeypatch):
+    monkeypatch.setenv('CAPTION_OFFSET_SECONDS', '0.5')
+    transcript = {'segments': [{'words': [
+        {'word': 'first', 'start': 9.8, 'end': 10.2},
+        {'word': ' last', 'start': 11.2, 'end': 12.3},
+        {'word': ' outside', 'start': 11.9, 'end': 12.4},
+    ]}]}
+    blocks = subtitles._collect_word_blocks(transcript, 10, 12)
+    words = [word for block in blocks for word in block]
+    assert [word['word'] for word in words] == ['first', 'last']
+    assert all(0 <= word['start'] < word['end'] <= 2 for word in words)
+
+
 def _transcript():
     return {
         "language": "en",
