@@ -40,6 +40,8 @@ def test_caption_chunks_preserve_words_and_stay_short():
     chunks = factory_render._caption_chunks(text)
     assert ' '.join(chunks) == text
     assert len(chunks) > 1 and all(len(chunk) <= 35 for chunk in chunks)
+    chunks = factory_render._caption_chunks('Why? It was approved three weeks ago.')
+    assert chunks[-1] == 'weeks ago.'
 
 
 def test_caption_wrap_uses_constant_size_and_preserves_long_words():
@@ -172,3 +174,32 @@ def test_every_shot_draws_only_the_current_speaker(tmp_path, monkeypatch):
             factory_render._draw_frame(tmp_path / f'{name}-{shot}.png', 'Office', name, 'Hello', index, cast=cast, shot=shot)
             assert len(drawn) == 1
             assert drawn[0][0] == 360 and drawn[0][2]
+
+
+def test_recurring_workplace_cast_keeps_voices_when_speaking_order_changes():
+    maya_first = [('Maya', 'Hello.'), ('Jordan', 'Hello.')]
+    jordan_first = list(reversed(maya_first))
+    assert factory_render._speaker_slots(maya_first, 'workplace_skits') == {'maya': 0, 'jordan': 1}
+    assert factory_render._speaker_slots(jordan_first, 'workplace_skits') == {'jordan': 1, 'maya': 0}
+    # Other story types keep their existing first-speaker assignment.
+    assert factory_render._speaker_slots(jordan_first, 'mystery_stories') == {'jordan': 0, 'maya': 1}
+
+
+def test_character_gestures_and_voice_presentation_change_the_image(tmp_path):
+    from PIL import Image, ImageChops
+    neutral, gesture, other_presentation = (tmp_path / f'{n}.png' for n in ('neutral', 'gesture', 'other'))
+    factory_render._draw_frame(neutral, 'Office', 'Maya', 'Hello', 0, presentation='woman')
+    factory_render._draw_frame(gesture, 'Office', 'Maya', 'Hello', 0, gesture=2, presentation='woman')
+    factory_render._draw_frame(other_presentation, 'Office', 'Maya', 'Hello', 0, presentation='man')
+    assert ImageChops.difference(Image.open(neutral), Image.open(gesture)).getbbox()
+    assert ImageChops.difference(Image.open(neutral), Image.open(other_presentation)).getbbox()
+
+
+def test_workplace_settings_use_distinct_backgrounds_and_safe_fallback(tmp_path):
+    from PIL import Image, ImageChops
+    assert factory_render._workplace_scene('[Setting: break room]\nMaya: Hi.') == 'break room'
+    assert factory_render._workplace_scene('[Setting: unknown]\nMaya: Hi.') == 'office'
+    office, break_room = tmp_path / 'office.png', tmp_path / 'break.png'
+    factory_render._draw_frame(office, 'Office', 'Maya', 'Hello', 0, scene='office')
+    factory_render._draw_frame(break_room, 'Office', 'Maya', 'Hello', 0, scene='break room')
+    assert ImageChops.difference(Image.open(office), Image.open(break_room)).getbbox()

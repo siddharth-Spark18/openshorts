@@ -156,8 +156,35 @@ def _draw_mystery(draw):
     draw.line((0, 1080, 720, 1080), fill='#394050', width=3)
 
 
-def _draw_office(draw):
+def _draw_office(draw, scene='office'):
     """A reusable scene drawn with simple vector primitives, not external assets."""
+    if scene == 'break room':
+        draw.rectangle((0, 0, 720, 1280), fill='#e6ded0')
+        draw.rectangle((0, 655, 720, 1280), fill='#bda898')
+        _rounded(draw, (28, 175, 692, 475), 12, '#b4b8ae')
+        for x in (38, 198, 358, 518):
+            _rounded(draw, (x, 186, x+150, 463), 6, '#d3d4c7')
+            draw.line((x+137, 304, x+137, 348), fill='#7f8d85', width=4)
+        draw.rectangle((0, 623, 720, 651), fill='#82796e')
+        draw.rectangle((0, 651, 720, 668), fill='#e9dfd1')
+        _rounded(draw, (30, 510, 140, 623), 8, '#758a83')
+        _rounded(draw, (45, 524, 125, 598), 4, '#ced5c5')
+        _rounded(draw, (552, 537, 675, 622), 8, '#758a83')
+        draw.rectangle((0, 665, 720, 684), fill='#8f8374')
+        draw.line((0, 1060, 720, 1060), fill='#a58e7e', width=3)
+        return
+    if scene == 'hallway':
+        draw.rectangle((0, 0, 720, 1280), fill='#dce0d7')
+        draw.polygon([(0, 650), (720, 650), (720, 1280), (0, 1280)], fill='#b8b0a3')
+        _rounded(draw, (36, 187, 252, 652), 10, '#778d88')
+        _rounded(draw, (51, 201, 237, 647), 5, '#b7c9c0')
+        draw.ellipse((204, 420, 217, 433), fill='#e7d9b8')
+        _rounded(draw, (475, 187, 684, 652), 10, '#8c9d94')
+        _rounded(draw, (490, 201, 669, 647), 5, '#c7d2c3')
+        draw.ellipse((507, 420, 520, 433), fill='#e7d9b8')
+        draw.rectangle((0, 640, 720, 657), fill='#83968d')
+        draw.line((0, 1100, 720, 1100), fill='#a49c90', width=3)
+        return
     draw.rectangle((0, 0, 720, 1280), fill='#d7d8d2')
     draw.rectangle((0, 655, 720, 1280), fill='#b5a89a')
     # Windows, sky and a quiet city silhouette.
@@ -188,14 +215,15 @@ def _draw_office(draw):
         draw.ellipse(box, fill='#668b70')
 
 
-def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mouth_shape=None, emotion="neutral"):
+def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mouth_shape=None, emotion="neutral", presentation=None):
     """Draw a repeatable character; expression and gestures change per pose."""
     skins = ('#dca27d', '#ad795f', '#c18d71', '#8c5d4d')
     shirts = ('#4c6b87', '#b66756', '#717c5c', '#80647c', '#527b78', '#a4764d')
     hairs = ('#302e35', '#44332e', '#272d35', '#453531')
     skin, shirt, hair = skins[identity % 4], shirts[(identity // 4) % len(shirts)], hairs[(identity // 24) % 4]
     # Small shifts in the speaking pose make the silhouette feel less static.
-    x = center + (4 if active and gesture else 0)
+    pose = int(gesture) % 4
+    x = center + (4 if active and pose else 0)
     # Standing upper body and arms; gestures change while the person speaks.
     # Legs behind the torso make the neutral pose read as standing.
     _rounded(draw, (x-76, 678, x-8, 949), 22, '#384653')
@@ -205,17 +233,24 @@ def _character(draw, center, identity, active, mouth_open, gesture, blink, *, mo
     _rounded(draw, (x-98, 520, x+98, 730), 40, shirt)
     draw.line((x-75, 618, x-75, 699), fill='#344d59', width=3)
     draw.line((x+75, 618, x+75, 699), fill='#344d59', width=3)
-    draw.line((x-68, 564, x-121, 653), fill=shirt, width=39)
-    draw.line((x+68, 564, x+121, 628 if gesture else 665), fill=shirt, width=39)
-    draw.ellipse((x-132, 639, x-105, 668), fill=skin)
-    hy = 613 if gesture else 650
-    draw.ellipse((x+107, hy, x+135, hy+31), fill=skin)
+    left_end = ((x-121, 653), (x-121, 653), (x-142, 620), (x-108, 595))[pose]
+    right_end = ((x+121, 665), (x+121, 628), (x+121, 653), (x+142, 620))[pose]
+    draw.line((x-68, 564, *left_end), fill=shirt, width=39)
+    draw.line((x+68, 564, *right_end), fill=shirt, width=39)
+    for hx, hy in (left_end, right_end):
+        draw.ellipse((hx-14, hy-14, hx+14, hy+16), fill=skin)
     draw.rectangle((x-22, 500, x+22, 545), fill=skin)
+    if presentation == 'woman':
+        # A back layer makes the silhouette distinct even in a close shot.
+        draw.polygon([(x-76, 384), (x-90, 430), (x-88, 530), (x-64, 550),
+                      (x-47, 494), (x+48, 494), (x+64, 550), (x+88, 530),
+                      (x+90, 430), (x+76, 384)], fill=hair)
     draw.ellipse((x-85, 407, x-61, 459), fill=skin, outline='#805b50', width=2)
     draw.ellipse((x+61, 407, x+85, 459), fill=skin, outline='#805b50', width=2)
     draw.ellipse((x-75, 337, x+75, 521), fill=skin, outline='#403c3b', width=4)
     # Hair silhouettes differ, making identity stable when the speaker changes.
-    if identity % 2 == 0:
+    short_hair = presentation == 'man' or (presentation not in {'man', 'woman'} and identity % 2 == 0)
+    if short_hair:
         draw.pieslice((x-78, 322, x+78, 458), 180, 355, fill=hair)
         draw.polygon([(x-74, 383), (x-66, 352), (x-22, 331), (x+48, 347), (x+74, 379),
                       (x+57, 398), (x+8, 376), (x-26, 394)], fill=hair)
@@ -266,6 +301,18 @@ def _voice_for_speaker(voice_settings, speaker_index):
     return voice_settings.get('voice_one' if speaker_index % 2 == 0 else 'voice_two')
 
 
+def _speaker_slots(lines, content_type):
+    """Keep the default workplace cast on the same voice across episodes."""
+    names = list(dict.fromkeys(speaker.casefold() for speaker, _ in lines))
+    if content_type != 'workplace_skits':
+        return {name: index for index, name in enumerate(names)}
+    slots = {name: {'maya': 0, 'jordan': 1}[name] for name in names if name in {'maya', 'jordan'}}
+    for name in names:
+        if name not in slots:
+            slots[name] = next((slot for slot in range(2) if slot not in slots.values()), len(slots))
+    return slots
+
+
 def _voice_presentation(voice_settings, speaker_index):
     voice = _voice_for_speaker(voice_settings, speaker_index) or ''
     if voice.startswith(('af_', 'bf_')) or voice in {'charvi', 'ahana', 'vaidehi', 'malini', 'jahnavi', 'en-US-Neural2-C', 'en-US-Neural2-F', 'hi-IN-Neural2-A', 'hi-IN-Neural2-D'}:
@@ -289,6 +336,11 @@ def _art_direction(script):
         return match.group(1).strip() if match else ''
     reveal = note('Reveal')
     return note('Setting'), note('Clue'), int(reveal) - 1 if re.fullmatch(r'[1-9]\d?', reveal) else 0
+
+
+def _workplace_scene(script):
+    setting = _art_direction(script)[0].casefold().strip()
+    return setting if setting in {'office', 'break room', 'hallway'} else 'office'
 
 
 def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None, content_type='mystery_stories'):
@@ -377,7 +429,7 @@ def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None,
     return artwork
 
 
-def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=False, blink=False, cast=None, mouth_shape=None, shot="wide", emotion="neutral", content_type="workplace_skits", artwork=None, motion_phase=0):
+def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=False, blink=False, cast=None, mouth_shape=None, shot="wide", emotion="neutral", content_type="workplace_skits", artwork=None, motion_phase=0, presentation=None, scene='office'):
     if artwork:
         with Image.open(artwork) as source:
             x = 40 + motion_phase * 3
@@ -387,13 +439,16 @@ def _draw_frame(path, title, speaker, text, index, *, mouth_open=False, gesture=
     else:
         image = Image.new('RGB', (720, 1280))
         d = ImageDraw.Draw(image)
-        (_draw_mystery if content_type == 'mystery_stories' else _draw_office)(d)
+        if content_type == 'mystery_stories':
+            _draw_mystery(d)
+        else:
+            _draw_office(d, scene)
         # Show only the character whose dialogue is being heard. Avoid inventing
         # seated locations or showing a listener speaking during reaction cuts.
         center = 360
         profile = int.from_bytes(hashlib.sha256(speaker.casefold().encode()).digest()[:2], 'big')
         _character(d, center, profile, True, mouth_open, gesture, blink,
-                   mouth_shape=mouth_shape, emotion=emotion)
+                   mouth_shape=mouth_shape, emotion=emotion, presentation=presentation)
         label = speaker.strip()[:18].upper()
         bbox = d.textbbox((0, 0), label, font=_font(17))
         width = min(216, max(70, bbox[2] + 28))
@@ -520,6 +575,12 @@ def _caption_chunks(text, limit=35):
             current = candidate
     if current:
         chunks.append(current)
+    if len(chunks) > 1 and len(chunks[-1].split()) == 1 and len(chunks[-2].split()) > 1:
+        previous = chunks[-2].split()
+        combined = previous[-1] + ' ' + chunks[-1]
+        if len(combined) <= limit:
+            chunks[-2] = ' '.join(previous[:-1])
+            chunks[-1] = combined
     return chunks or [text]
 
 
@@ -633,18 +694,18 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
         if not (Path(__file__).with_name('fonts') / 'NotoSansDevanagari.ttf').is_file():
             raise RenderQualityError('Hindi captions require a Devanagari font. Install Noto Sans Devanagari before rendering.')
     emotions = _line_emotions(script)
+    scene = _workplace_scene(script) if content_type == 'workplace_skits' else 'office'
     title_match = re.search(r'^\s*Title:\s*(.+)$', script, re.IGNORECASE | re.MULTILINE)
     title = title_match.group(1).strip().strip('"') if title_match else 'Office moments'
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix='.skit-') as temporary:
         temp = Path(temporary)
-        speakers = {}
+        speakers = _speaker_slots(lines, content_type)
         cast = []
         for speaker, _ in lines:
-            key = speaker.lower()
-            if key not in speakers:
-                speakers[key] = len(speakers)
+            key = speaker.casefold()
+            if not any(name.casefold() == key for name, _ in cast):
                 cast.append((speaker, speakers[key]))
         if visual_style not in {'illustrated', 'motion_comic'} or (visual_style == 'motion_comic' and content_type not in {'mystery_stories', 'custom_stories'}) or (content_type == 'custom_stories' and visual_style != 'motion_comic'):
             raise RenderQualityError('Unsupported visual style for this project.')
@@ -665,10 +726,9 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
         segments = []
         if voice_settings and voice_settings['provider'] in {'kokoro', 'mithi'}:
             import factory_tts
-            voice_by_speaker = {}
             requests = []
             for idx, (speaker, text) in enumerate(lines):
-                speaker_id = voice_by_speaker.setdefault(speaker.lower(), len(voice_by_speaker))
+                speaker_id = speakers[speaker.casefold()]
                 voice = _voice_for_speaker(voice_settings, speaker_id)
                 if voice not in (factory_tts.MITHI_VOICES if voice_settings['provider'] == 'mithi' else factory_tts.KOKORO_VOICES):
                     raise factory_tts.SpeechError('Invalid voice selection.')
@@ -682,7 +742,7 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                 except (subprocess.SubprocessError, OSError) as exc:
                     raise factory_tts.SpeechError(f"{'Mithi' if voice_settings['provider'] == 'mithi' else 'Kokoro'} voice generation failed. Check the model installation and server memory.") from exc
         for idx, (speaker, text) in enumerate(lines):
-            speaker_id = speakers.setdefault(speaker.lower(), len(speakers))
+            speaker_id = speakers[speaker.casefold()]
             wav, segment = temp / f'{idx}.wav', temp / f'{idx}.mp4'
             if segment.exists():
                 segments.append(segment)
@@ -720,18 +780,20 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
             rendered = {}
             for n, mouth in enumerate(poses):
                 caption_index = caption_positions[n]
-                gesture = bool((n // 8) % 2)
+                gesture = (n // 8) % 4
                 blink = n % 23 == 11
                 # Establish the scene before alternating speaker-focused shots.
                 shot = 'wide' if idx % 3 == 0 else 'close'
                 phase = min(15, n * 16 // max(1, len(poses))) if artwork else 0
-                key = (caption_index, mouth if not artwork else 0, gesture if not artwork else False, blink if not artwork else False, shot, phase, bool(artwork and idx == 0 and n < len(poses) // 2))
+                key = (caption_index, mouth if not artwork else 0, gesture if not artwork else 0, blink if not artwork else False, shot, phase, bool(artwork and idx == 0 and n < len(poses) // 2))
                 if key not in rendered:
                     frame = temp / f'{idx}-frame-{len(rendered)}.png'
                     _draw_frame(frame, title, speaker, captions[caption_index], speaker_id,
                                 mouth_shape=mouth, gesture=gesture, blink=blink, cast=cast,
                                 shot=shot, emotion=emotions[idx], content_type=content_type,
-                                artwork=artwork.get('__cutaway__') if artwork and idx == 0 and n < len(poses) // 2 else artwork.get(speaker.lower()), motion_phase=phase)
+                                artwork=artwork.get('__cutaway__') if artwork and idx == 0 and n < len(poses) // 2 else artwork.get(speaker.lower()), motion_phase=phase,
+                                presentation=_voice_presentation(voice_settings, speaker_id) if content_type == 'workplace_skits' else None,
+                                scene=scene)
                     rendered[key] = frame.name
                 frame_names.append(rendered[key])
             manifest.write_text(''.join(f"file '{name}'\nduration 0.125\n" for name in frame_names) +
