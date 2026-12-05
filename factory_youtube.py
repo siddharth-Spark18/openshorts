@@ -158,7 +158,11 @@ def install(app, library):
         upload_started = False
         try:
             import factory_metadata
-            metadata = await asyncio.to_thread(factory_metadata.generate, row['idea'], row['script'], 'youtube', **({'content_type': row['content_type']} if row['content_type'] in {'mystery_stories', 'custom_stories'} else {}))
+            if row['content_type'] == 'gaming_clips':
+                title = row['idea'].strip()[:85]
+                metadata = {'title': title + ' #Shorts', 'description': row['script'][:1200]}
+            else:
+                metadata = await asyncio.to_thread(factory_metadata.generate, row['idea'], row['script'], 'youtube', **({'content_type': row['content_type']} if row['content_type'] in {'mystery_stories', 'custom_stories'} else {}))
             client_id, client_secret = credentials()
             if not client_id or not client_secret:
                 raise ValueError('YouTube credentials are not configured')

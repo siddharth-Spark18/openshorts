@@ -120,6 +120,16 @@ def init_db() -> None:
                     lease_until REAL
                 );
 
+                CREATE TABLE IF NOT EXISTS factory_clip_sources (
+                    channel_id TEXT NOT NULL, video_id TEXT NOT NULL,
+                    job_id TEXT NOT NULL UNIQUE, min_score REAL NOT NULL,
+                    status TEXT NOT NULL, error TEXT, updated_at TEXT NOT NULL,
+                    PRIMARY KEY(channel_id, video_id)
+                );
+                CREATE TABLE IF NOT EXISTS factory_clip_worker_lease (
+                    id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT NOT NULL, expires REAL NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS factory_channels (
                     id TEXT PRIMARY KEY, name TEXT NOT NULL, content_type TEXT NOT NULL,
                     created_at TEXT NOT NULL

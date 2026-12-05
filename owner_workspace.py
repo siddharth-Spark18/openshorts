@@ -59,6 +59,7 @@ class ClipLibrary:
                 shutil.copyfile(path, stage / f"{index}.mp4")
                 entries.append({"index": index, "title": clip.get("video_title_for_youtube_short")
                                 or clip.get("title") or name, "filename": name,
+                                "predicted_score": clip.get("predicted_score"),
                                 "review_warning": clip.get("review_warning")})
             if entries:
                 (stage / "index.json").write_text(json.dumps(entries))
@@ -172,6 +173,8 @@ def install(app, password, library):
 
     import factory_youtube
     factory_youtube.install(app, library)
+    import factory_clips
+    factory_clips.install(app, library)
     import factory_instagram
     factory_instagram.install(app, library)
 

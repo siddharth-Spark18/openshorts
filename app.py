@@ -4415,11 +4415,11 @@ def _purge_local_jobs_for_user(user_id) -> int:
     return removed
 
 
-async def _auto_submit_source(video_id, job_id):
+async def _auto_submit_source(video_id, job_id, layout='gaming'):
     """Use the regular processing endpoint with a stable internal job ID."""
     payload = json.dumps({"url": f"https://www.youtube.com/watch?v={video_id}",
                           "acknowledged": True, "output_format": "vertical",
-                          "auto_hook": True, "layouts": ["gaming"],
+                          "auto_hook": True, "layouts": [layout],
                           "clip_min_seconds": 15, "clip_max_seconds": 35}).encode()
 
     async def receive():
@@ -4670,6 +4670,8 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(factory_schedule.worker(app, owner_library, lambda: not _draining and not _deployment_paused()))
         import factory_autopilot
         asyncio.create_task(factory_autopilot.worker(app, lambda: not _draining and not _deployment_paused()))
+        import factory_clips
+        asyncio.create_task(factory_clips.worker(owner_library, _auto_submit_source, lambda: not _draining and not _deployment_paused()))
     cleanup_task = asyncio.create_task(cleanup_jobs())
     if BILLING_ENABLED:
         await cloud.setup_async(app, keep_reservation_ids=_resumed_reservation_ids,

@@ -67,11 +67,14 @@ def hold_overdue_on_connect(channel_id, platform):
                     (jobs_db._utcnow(), str(channel_id), platform, now_utc().isoformat()))
 
 
-def schedule_approved(con, idea_id, revision, root=None):
-    row = con.execute("SELECT i.channel_id,p.daily_target,p.publishing_mode FROM factory_ideas i "
-                      "JOIN factory_project_settings p ON p.channel_id=i.channel_id WHERE i.id=?", (idea_id,)).fetchone()
+def schedule_approved(con, idea_id, revision, root=None, only_platform=None):
+    row = con.execute("SELECT i.channel_id,p.daily_target,p.publishing_mode,c.content_type FROM factory_ideas i "
+                      "JOIN factory_project_settings p ON p.channel_id=i.channel_id "
+                      "JOIN factory_channels c ON c.id=i.channel_id WHERE i.id=?", (idea_id,)).fetchone()
     if not row or row['publishing_mode'] != 'automatic':
         return
+    if row['content_type'] == 'gaming_clips':
+        only_platform = 'youtube'
     custom = con.execute('select timezone,times_json from factory_project_schedule where channel_id=?', (row['channel_id'],)).fetchone()
     paired_due = None
     if custom:
@@ -79,14 +82,14 @@ def schedule_approved(con, idea_id, revision, root=None):
         if existing_pair:
             paired_due = datetime.fromisoformat(existing_pair)
         else:
-            platforms = ('youtube', 'instagram')
+            platforms = (only_platform,) if only_platform else ('youtube', 'instagram')
             if root is not None:
                 platforms = [platform for platform, connected in (
                     ('youtube', factory_youtube.read_connection(root, row['channel_id']).get('refresh_token')),
                     ('instagram', factory_instagram.connection_active(factory_instagram.read_connection(root, row['channel_id']))))
-                    if connected] or platforms
+                    if connected and (not only_platform or platform == only_platform)] or platforms
             paired_due = first_uncovered(con, row['channel_id'], json.loads(custom['times_json']), custom['timezone'], platforms)
-    for platform in ('youtube', 'instagram'):
+    for platform in ((only_platform,) if only_platform else ('youtube', 'instagram')):
         if custom and con.execute("select 1 from factory_publications where idea_id=? and platform=? and status in ('published','preparing','uploading','uncertain')", (idea_id, platform)).fetchone():
             continue
         publication = con.execute('SELECT status FROM factory_publications WHERE idea_id=? AND revision=? AND platform=?',

@@ -132,6 +132,45 @@ export function VoiceSettings({ channel, busy, save }) {
   </form>;
 }
 
+function ClipSources({ channel }) {
+  const [urls, setUrls] = useState('');
+  const [score, setScore] = useState(75);
+  const [sources, setSources] = useState([]);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const base = `/api/factory/channels/${channel.id}/clip-sources`;
+  const refresh = useCallback(async () => {
+    const result = await apiJson(base);
+    setSources(result.sources);
+  }, [base]);
+  useEffect(() => {
+    refresh().catch(() => setMessage('Could not load video sources.'));
+    const timer = setInterval(() => refresh().catch(() => {}), 10000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+  async function submit(e) {
+    e.preventDefault(); setBusy(true); setMessage('');
+    try {
+      const result = await apiJson(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ urls: urls.split(/\s+/).filter(Boolean), min_score: Number(score) }) });
+      setUrls(''); setMessage(`${result.added} video(s) added. ${result.duplicates} already in this project.`); await refresh();
+    } catch (err) { setMessage(err.message || 'Could not add videos.'); }
+    finally { setBusy(false); }
+  }
+  async function retry(id) {
+    setBusy(true); setMessage('');
+    try { await apiJson(`${base}/${id}/retry`, { method: 'POST' }); await refresh(); }
+    catch (err) { setMessage(err.message || 'Could not retry.'); }
+    finally { setBusy(false); }
+  }
+  return <div className="card p-5 space-y-4"><div><h2 className="text-lg font-semibold text-ink">Turn streams into scheduled clips</h2><p className="text-sm text-muted">Add YouTube video or stream links, one per line. Eligible clips follow this project’s YouTube schedule. Scores are estimates, not guarantees of views.</p></div>
+    {(!channel.connections.youtube.connected || channel.settings.publishing_mode !== 'automatic') && <p className="rounded-xl bg-paper2 p-3 text-sm text-muted">Connect a YouTube channel and choose automatic publishing in Settings & accounts to schedule qualifying clips.</p>}
+    <form className="space-y-3" onSubmit={submit}><label className="block text-sm">YouTube URLs<textarea className="input-field w-full mt-1" rows={4} required value={urls} onChange={e => setUrls(e.target.value)} placeholder="https://www.youtube.com/watch?v=…" /></label><label className="block text-sm">Minimum score (0–100)<input className="input-field block mt-1" type="number" min="0" max="100" required value={score} onChange={e => setScore(e.target.value)} /></label><button className="btn-primary px-4 py-2" disabled={busy}>Add videos</button></form>
+    {message && <p role="status" className="text-sm text-muted">{message}</p>}
+    <ul className="space-y-2">{sources.map(source => <li key={source.video_id} className="flex flex-wrap justify-between gap-2 border-t border-rule pt-2 text-sm"><span><a className="text-brass underline" href={`https://www.youtube.com/watch?v=${source.video_id}`} target="_blank" rel="noreferrer">{source.video_id}</a> · {source.status} · minimum {source.min_score}{source.error && ` · ${source.error}`}</span>{source.status === 'failed' && <button type="button" className="text-brass" disabled={busy} onClick={() => retry(source.video_id)}>Retry</button>}</li>)}</ul>
+    {channel.ideas?.length > 0 && <div className="space-y-2"><h3 className="text-sm font-semibold">Qualifying clips</h3>{channel.ideas.map(clip => <div key={clip.id} className="border-t border-rule pt-2 text-sm"><span>{clip.idea}</span><span className="text-muted"> · {clip.youtube_publication_status || clip.schedule_status || 'ready'}{clip.scheduled_at && ` · ${new Date(clip.scheduled_at).toLocaleString()}`}</span></div>)}</div>}
+  </div>;
+}
+
 function ProjectSettings({ channel, busy, save, disconnectAccount, retryProduction }) {
   const [style, setStyle] = useState(channel.settings.style);
   const [visualStyle, setVisualStyle] = useState(channel.settings.visual_style || 'illustrated');
@@ -485,6 +524,8 @@ export default function ContentFactory() {
       {view === 'settings' && <div className="max-w-4xl"><ProjectSettings key={selected.id} channel={selected} busy={busy} save={saveSettings} disconnectAccount={disconnectAccount} retryProduction={retryProduction} /></div>}
       {view === 'voices' && <div className="max-w-3xl card p-6 sm:p-8"><VoiceSettings key={selected.id} channel={selected} busy={busy} save={saveVoice} /></div>}
       {view === 'drafts' && <div className="space-y-7">
+        {selected.content_type === 'gaming_clips' && <ClipSources key={selected.id} channel={selected} />}
+        {selected.content_type !== 'gaming_clips' && <>
         {selected.uncovered_at && <p className="text-sm text-muted">Next slot needing a video · {new Date(selected.uncovered_at).toLocaleString([], {timeZone: selected.settings.schedule_timezone})} ({selected.settings.schedule_timezone})</p>}
         {selected.auto_production.status === 'failed' && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger"><span>{selected.auto_production.retry_at ? 'Production will retry automatically after ' + new Date(selected.auto_production.retry_at).toLocaleTimeString() : selected.auto_production.error || 'Automatic production stopped.'}</span><button type="button" className="btn-ghost px-3 py-2" disabled={busy} onClick={() => retryProduction(selected.id)}>Retry production</button></div>}
         <div><div className="flex flex-wrap items-end justify-between gap-3 mb-4"><div><p className="text-xs font-mono uppercase tracking-[0.16em] text-muted">Production pipeline</p><h2 className="font-display text-2xl text-ink mt-2">From idea to published</h2></div><p className="text-sm text-muted">Select a stage to filter stories</p></div>
@@ -501,6 +542,7 @@ export default function ContentFactory() {
             <div className="rounded-xl border border-rule bg-paper2 p-5"><p className="text-xs font-mono uppercase tracking-[0.14em] text-muted">Project at a glance</p><dl className="mt-4 space-y-3 text-sm"><div className="flex justify-between gap-3"><dt className="text-muted">Publishing</dt><dd className="text-ink text-right">{selected.settings.publishing_mode === 'automatic' ? 'Automatic' : 'Manual'}</dd></div><div className="flex justify-between gap-3"><dt className="text-muted">Daily target</dt><dd className="text-ink">{selected.settings.daily_target} / day</dd></div><div className="flex justify-between gap-3"><dt className="text-muted">Accounts</dt><dd className="text-ink">{connectedCount(selected)} connected</dd></div></dl><button type="button" className="text-brass text-sm mt-5 hover:underline" onClick={() => openView('settings')}>Manage project settings →</button></div>
           </aside>
         </div>
+        </>}
       </div>}
     </>}
   </section>;
