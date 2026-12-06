@@ -68,7 +68,7 @@ def test_analytics_is_optional_and_preserves_missing_results(tmp_path, monkeypat
         async def post(self, url, **kwargs): return Response({'access_token': 'access'})
         async def get(self, url, **kwargs):
             calls.append(kwargs['params'])
-            return Response({'rows': [[12.5, 19, 54.2, 36]]})
+            return Response({'rows': [[12.5, 19, 54.2, 36, 2]]})
     monkeypatch.setattr(factory_performance.httpx, 'AsyncClient', Client)
     monkeypatch.setattr(factory_performance.factory_youtube, 'credentials', lambda: ('client', 'secret'))
     monkeypatch.setattr(factory_performance.factory_youtube, 'read_connection', lambda *args: {'refresh_token': 'refresh'})
@@ -76,6 +76,8 @@ def test_analytics_is_optional_and_preserves_missing_results(tmp_path, monkeypat
     monkeypatch.setattr(factory_performance.factory_youtube, 'read_connection', lambda *args: {'refresh_token': 'refresh', 'scopes': [factory_performance.factory_youtube.ANALYTICS_SCOPE]})
     result = asyncio.run(factory_performance._youtube_analytics(tmp_path, uuid4(), ['abc']))
     assert result['abc']['average_percentage'] == 54.2
+    assert result['abc']['subscribers_gained'] == 2
+    assert 'subscribersGained' in calls[0]['metrics'].split(',')
     assert calls[0]['filters'] == 'video==abc'
 
 

@@ -89,14 +89,14 @@ async def _youtube_analytics(root, channel_id, ids):
                 response = await http.get(ANALYTICS_URL, headers=headers, params={
                     'ids': 'channel==MINE', 'startDate': '2005-01-01',
                     'endDate': datetime.now(timezone.utc).date().isoformat(),
-                    'metrics': 'estimatedMinutesWatched,averageViewDuration,averageViewPercentage,engagedViews',
+                    'metrics': 'estimatedMinutesWatched,averageViewDuration,averageViewPercentage,engagedViews,subscribersGained',
                     'filters': 'video==' + video_id})
                 response.raise_for_status()
                 rows = response.json().get('rows', [])
                 if not rows:
                     return video_id, None
                 values = rows[0]
-                return video_id, dict(zip(('watch_minutes', 'average_seconds', 'average_percentage', 'engaged_views'), values))
+                return video_id, dict(zip(('watch_minutes', 'average_seconds', 'average_percentage', 'engaged_views', 'subscribers_gained'), values))
         pairs = await asyncio.gather(*(load(video_id) for video_id in ids[:20]), return_exceptions=True)
     if pairs and all(isinstance(pair, BaseException) for pair in pairs):
         raise ValueError('YouTube Analytics is unavailable.')
