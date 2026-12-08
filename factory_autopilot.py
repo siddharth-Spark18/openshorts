@@ -87,6 +87,12 @@ async def produce_next(app):
                 recent = [r['idea'] for r in con.execute(
                     'SELECT idea FROM factory_ideas WHERE channel_id=? ORDER BY created_at DESC LIMIT 50',
                     (chosen['id'],)).fetchall()]
+                story_profile = jobs_db.get_story_profile(con, chosen['id'])
+            has_custom_profile = bool(
+                story_profile.get('characters')
+                or story_profile.get('scene_preset', 'auto') != 'auto'
+                or story_profile.get('voice_three')
+            )
             style = chosen['style']
             if recent:
                 style += ('\n\nRecently used concepts to avoid repeating, including similar premises or twists:\n' +
@@ -95,13 +101,18 @@ async def produce_next(app):
                 style += ('\n\nPreviously published concepts with comparatively high engagement; '
                           'use only as inspiration for themes, do not repeat them:\n' +
                           '\n'.join('- ' + example[:400] for example in examples))
-            ideas = await asyncio.to_thread(factory_story.generate_ideas, style, 3, key, **({**({'content_type': chosen['content_type']} if chosen['content_type'] in {'mystery_stories', 'custom_stories'} else {}), **({'language': 'hi'} if chosen['language'] == 'hi' else {})}))
+            extra_story_kwargs = {
+                **({'content_type': chosen['content_type']} if chosen['content_type'] in {'mystery_stories', 'custom_stories'} else {}),
+                **({'language': 'hi'} if chosen['language'] == 'hi' else {}),
+                **({'story_profile': story_profile} if has_custom_profile else {}),
+            }
+            ideas = await asyncio.to_thread(factory_story.generate_ideas, style, 3, key, **extra_story_kwargs)
             idea = factory_story.choose_fresh_idea(ideas, recent)
             source = idea + ('\n\nDesired project style: ' + chosen['style'] if chosen['style'] else '')
             for attempt in range(3):
-                script = await asyncio.to_thread(factory_story.generate_script, source, key, **({**({'content_type': chosen['content_type']} if chosen['content_type'] in {'mystery_stories', 'custom_stories'} else {}), **({'language': 'hi'} if chosen['language'] == 'hi' else {})}))
+                script = await asyncio.to_thread(factory_story.generate_script, source, key, **extra_story_kwargs)
                 try:
-                    factory_story.validate_automatic_script(script)
+                    factory_story.validate_automatic_script(script, **({'language': 'hi'} if chosen['language'] == 'hi' else {}))
                     break
                 except ValueError:
                     if attempt == 2:
@@ -115,6 +126,7 @@ async def produce_next(app):
                     return False
                 con.execute("INSERT INTO factory_ideas VALUES (?,?,?,'approved',?,?)", (idea_id, chosen['id'], idea, now, now))
                 con.execute("INSERT INTO factory_scripts VALUES (?,?,'approved',1,?)", (idea_id, script, now))
+                con.execute("INSERT INTO factory_script_languages VALUES (?,?) ON CONFLICT(idea_id) DO UPDATE SET language=excluded.language", (idea_id, chosen['language']))
                 con.execute('INSERT INTO factory_auto_ideas VALUES (?,?,?)', (idea_id, chosen['id'], now))
         with jobs_db._conn() as con:
             con.execute("UPDATE factory_auto_state SET status='rendering',updated_at=? WHERE channel_id=?", (jobs_db._utcnow(), chosen['id']))

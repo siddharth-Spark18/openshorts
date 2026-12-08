@@ -157,6 +157,15 @@ def init_db() -> None:
                     voice_one TEXT NOT NULL DEFAULT 'en-US-Neural2-F',
                     voice_two TEXT NOT NULL DEFAULT 'en-US-Neural2-D'
                 );
+                CREATE TABLE IF NOT EXISTS factory_story_profiles (
+                    channel_id TEXT PRIMARY KEY,
+                    scene_preset TEXT NOT NULL DEFAULT 'auto',
+                    captions_enabled INTEGER NOT NULL DEFAULT 1,
+                    music_enabled INTEGER NOT NULL DEFAULT 1,
+                    voice_three TEXT NOT NULL DEFAULT '',
+                    characters_json TEXT NOT NULL DEFAULT '[]',
+                    FOREIGN KEY(channel_id) REFERENCES factory_channels(id) ON DELETE CASCADE
+                );
                 CREATE TABLE IF NOT EXISTS factory_tts_usage (
                     month TEXT PRIMARY KEY, characters INTEGER NOT NULL
                 );
@@ -174,6 +183,17 @@ def init_db() -> None:
 
                 CREATE TABLE IF NOT EXISTS factory_renders (
                     idea_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS factory_script_languages (
+                    idea_id TEXT PRIMARY KEY,
+                    language TEXT NOT NULL DEFAULT 'en',
+                    FOREIGN KEY(idea_id) REFERENCES factory_ideas(id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS factory_render_languages (
+                    idea_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    language TEXT NOT NULL DEFAULT 'en',
+                    PRIMARY KEY(idea_id, revision)
                 );
 
                 CREATE TABLE IF NOT EXISTS factory_render_jobs (
@@ -254,9 +274,84 @@ def init_db() -> None:
                     DROP TABLE factory_publish_queue_v1;
                 """)
             con.execute('CREATE INDEX IF NOT EXISTS factory_queue_by_due ON factory_publish_queue(channel_id,status,scheduled_at)')
+            _backfill_factory_language_snapshots(con)
         print(f"📦 jobs_db: initialised at {_DB_PATH}")
     except Exception as e:
         print(f"⚠️ jobs_db: could not initialise DB: {e}")
+
+
+def extract_script_content(script: str | None) -> str:
+    """Return title text and spoken dialogue bodies, excluding speaker labels and stage directions."""
+    import re
+    if not script or not script.strip():
+        return ''
+    fragments: list[str] = []
+    for raw in script.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith(('[', '(', '#')):
+            continue
+        if ':' in raw:
+            label, body = raw.split(':', 1)
+            normalized_label = label.strip().lower()
+            if normalized_label in {'scene', 'setting', 'narration', 'hook', 'description'}:
+                continue
+            cleaned = body.strip() if normalized_label == 'title' else re.sub(r'\[[^\]]*\]|\([^)]*\)', '', body).strip()
+            cleaned = cleaned.strip('"')
+            if cleaned:
+                fragments.append(cleaned)
+        else:
+            cleaned = re.sub(r'\[[^\]]*\]|\([^)]*\)', '', stripped).strip().strip('"')
+            if cleaned:
+                fragments.append(cleaned)
+    return '\n'.join(fragments)
+
+
+def _infer_legacy_script_language(script: str | None) -> str | None:
+    """Infer original language from title and spoken lines only, returning None when ambiguous or unavailable."""
+    import re
+    spoken_and_title = extract_script_content(script)
+    if not spoken_and_title:
+        return None
+    devanagari = len(re.findall(r'[\u0900-\u097f]', spoken_and_title))
+    latin = len(re.findall(r'[A-Za-z]', spoken_and_title))
+    if devanagari > 0 and latin == 0:
+        return 'hi'
+    if latin > 0 and devanagari == 0:
+        return 'en'
+    return None
+
+
+def _backfill_factory_language_snapshots(con) -> None:
+    """Backfill language snapshots for pre-existing scripts and renders without inventing history or overwriting."""
+    missing_scripts = con.execute(
+        "SELECT s.idea_id, s.script "
+        "FROM factory_scripts s JOIN factory_ideas i ON i.id=s.idea_id "
+        "LEFT JOIN factory_script_languages sl ON sl.idea_id=s.idea_id "
+        "WHERE sl.idea_id IS NULL"
+    ).fetchall()
+    for row in missing_scripts:
+        inferred = _infer_legacy_script_language(row['script'])
+        if inferred is not None:
+            con.execute(
+                "INSERT OR IGNORE INTO factory_script_languages (idea_id, language) VALUES (?, ?)",
+                (row['idea_id'], inferred),
+            )
+
+    missing_renders = con.execute(
+        "SELECT r.idea_id, r.revision, s.script, sl.language AS script_language "
+        "FROM factory_renders r JOIN factory_ideas i ON i.id=r.idea_id "
+        "LEFT JOIN factory_scripts s ON s.idea_id=r.idea_id AND s.revision=r.revision "
+        "LEFT JOIN factory_script_languages sl ON sl.idea_id=r.idea_id AND s.revision=r.revision "
+        "LEFT JOIN factory_render_languages rl ON rl.idea_id=r.idea_id AND rl.revision=r.revision "
+        "WHERE rl.idea_id IS NULL"
+    ).fetchall()
+    for row in missing_renders:
+        inferred = row['script_language'] or _infer_legacy_script_language(row['script'])
+        if inferred is not None:
+            con.execute(
+                "INSERT OR IGNORE INTO factory_render_languages (idea_id, revision, language) VALUES (?, ?, ?)",
+                (row['idea_id'], row['revision'], inferred),
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -519,3 +614,58 @@ def get_all_settings(*, strict: bool = False) -> dict:
             raise
         print(f"⚠️ jobs_db: get_all_settings: {e}")
         return {}
+
+
+def get_story_profile(con, channel_id: str) -> dict:
+    """Return normalized story profile settings for a factory project."""
+    import json
+    row = con.execute(
+        "SELECT scene_preset, captions_enabled, music_enabled, voice_three, characters_json "
+        "FROM factory_story_profiles WHERE channel_id=?",
+        (str(channel_id),),
+    ).fetchone()
+    if not row:
+        return {
+            "scene_preset": "auto",
+            "captions_enabled": True,
+            "music_enabled": True,
+            "voice_three": "",
+            "characters": [],
+        }
+    try:
+        characters = json.loads(row["characters_json"] or "[]")
+        if not isinstance(characters, list):
+            characters = []
+    except (TypeError, ValueError):
+        characters = []
+    return {
+        "scene_preset": row["scene_preset"] or "auto",
+        "captions_enabled": bool(row["captions_enabled"]),
+        "music_enabled": bool(row["music_enabled"]),
+        "voice_three": row["voice_three"] or "",
+        "characters": characters,
+    }
+
+
+def save_story_profile(con, channel_id: str, profile: dict) -> None:
+    """Persist normalized story profile settings for a factory project."""
+    import json
+    con.execute(
+        "INSERT INTO factory_story_profiles "
+        "(channel_id, scene_preset, captions_enabled, music_enabled, voice_three, characters_json) "
+        "VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(channel_id) DO UPDATE SET "
+        "scene_preset=excluded.scene_preset, "
+        "captions_enabled=excluded.captions_enabled, "
+        "music_enabled=excluded.music_enabled, "
+        "voice_three=excluded.voice_three, "
+        "characters_json=excluded.characters_json",
+        (
+            str(channel_id),
+            profile.get("scene_preset", "auto"),
+            1 if profile.get("captions_enabled", True) else 0,
+            1 if profile.get("music_enabled", True) else 0,
+            profile.get("voice_three", "") or "",
+            json.dumps(profile.get("characters") or [], ensure_ascii=False),
+        ),
+    )

@@ -18,13 +18,34 @@ function VisualPreset({ direction, setDirection, id }) {
     </select><p className="text-sm text-muted">The selected theme is saved in your creative direction and guides future artwork.</p></div>;
 }
 const statuses = { needs_review: 'Needs review', approved: 'Approved', rejected: 'Rejected' };
-const voiceNames = { 'en-US-Neural2-F': 'Voice F', 'en-US-Neural2-D': 'Voice D', 'en-US-Neural2-C': 'Voice C', 'en-US-Neural2-J': 'Voice J' };
+const googleVoiceNames = {
+  'English (US)': { 'en-US-Neural2-F': 'US Female F', 'en-US-Neural2-D': 'US Male D', 'en-US-Neural2-C': 'US Female C', 'en-US-Neural2-J': 'US Male J' },
+  'Hindi (IN)': { 'hi-IN-Neural2-A': 'Hindi Female A', 'hi-IN-Neural2-B': 'Hindi Male B', 'hi-IN-Neural2-C': 'Hindi Male C', 'hi-IN-Neural2-D': 'Hindi Female D' },
+};
 const kokoroVoiceNames = {
   'American · feminine': { af_alloy: 'Alloy', af_aoede: 'Aoede', af_bella: 'Bella', af_heart: 'Heart', af_jessica: 'Jessica', af_kore: 'Kore', af_nicole: 'Nicole', af_nova: 'Nova', af_river: 'River', af_sarah: 'Sarah', af_sky: 'Sky' },
   'American · masculine': { am_adam: 'Adam', am_echo: 'Echo', am_eric: 'Eric', am_fenrir: 'Fenrir', am_liam: 'Liam', am_michael: 'Michael', am_onyx: 'Onyx', am_puck: 'Puck', am_santa: 'Santa' },
   'British · feminine': { bf_alice: 'Alice', bf_emma: 'Emma', bf_isabella: 'Isabella', bf_lily: 'Lily' },
   'British · masculine': { bm_daniel: 'Daniel', bm_fable: 'Fable', bm_george: 'George', bm_lewis: 'Lewis' },
 };
+const sceneOptions = [
+  ['auto', 'Auto from story & direction'],
+  ['office', 'Office desk'],
+  ['break_room', 'Cafe / break room'],
+  ['hallway', 'Hallway / lobby'],
+  ['living_room', 'Living room / home'],
+  ['outdoor', 'Park / outdoor street'],
+  ['mystery', 'Moody mystery room'],
+  ['studio', 'Creator / podcast studio'],
+];
+const presentationOptions = [['auto', 'Auto from voice'], ['woman', 'Woman'], ['man', 'Man'], ['person', 'Neutral']];
+const skinOptions = ['ivory', 'fair', 'warm', 'tan', 'medium', 'deep'];
+const hairStyleOptions = [['short_part', 'Short parted'], ['long_wavy', 'Long wavy'], ['bob', 'Bob cut'], ['ponytail', 'Ponytail'], ['curly', 'Curly'], ['fade', 'Fade'], ['bun', 'Bun']];
+const hairColorOptions = ['black', 'espresso', 'chestnut', 'auburn', 'blonde', 'silver'];
+const outfitStyleOptions = [['polo', 'Collared polo'], ['blazer', 'Blazer'], ['sweater', 'Sweater'], ['tshirt', 'T-shirt'], ['kurta', 'Kurta'], ['hoodie', 'Hoodie']];
+const outfitColorOptions = ['teal', 'terracotta', 'navy', 'sage', 'plum', 'mustard', 'charcoal', 'crimson'];
+const accessoryOptions = [['none', 'None'], ['glasses', 'Glasses'], ['badge', 'ID badge'], ['headset', 'Headset']];
+const propOptions = [['auto', 'Auto'], ['laptop', 'Laptop'], ['mug', 'Mug'], ['coffee_cup', 'Coffee cup'], ['clipboard', 'Clipboard'], ['phone', 'Phone'], ['none', 'None']];
 
 const stages = [
   { id: 'ideas', label: 'Ideas' },
@@ -114,21 +135,76 @@ function projectUrl(projectId, view = 'drafts') {
 
 const mithiVoiceNames = { charvi: 'Charvi (female)', ahana: 'Ahana (female)', vaidehi: 'Vaidehi (female)', malini: 'Malini (female)', jahnavi: 'Jahnavi (female)', anirban: 'Anirban (male)', satvik: 'Satvik (male)', nakul: 'Nakul (male)', vasant: 'Vasant (male)', siddhant: 'Siddhant (male)' };
 
+function VoiceSelectOptions({ provider, includeAuto = false }) {
+  return <>
+    {includeAuto && <option value="">Default for slot</option>}
+    {provider === 'mithi'
+      ? Object.entries(mithiVoiceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)
+      : provider === 'kokoro'
+        ? Object.entries(kokoroVoiceNames).map(([group, voices]) => <optgroup key={group} label={group}>{Object.entries(voices).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>)
+        : Object.entries(googleVoiceNames).map(([group, voices]) => <optgroup key={group} label={group}>{Object.entries(voices).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>)}
+  </>;
+}
+
 export function VoiceSettings({ channel, busy, save }) {
   const [provider, setProvider] = useState(channel.voice_settings.provider);
   const [voiceOne, setVoiceOne] = useState(channel.voice_settings.voice_one);
   const [voiceTwo, setVoiceTwo] = useState(channel.voice_settings.voice_two);
-  return <form className="space-y-4" onSubmit={e => { e.preventDefault(); save(channel.id, { provider, voice_one: voiceOne, voice_two: voiceTwo }); }}>
+  const [voiceThree, setVoiceThree] = useState(channel.story_profile?.voice_three || '');
+  const [dirty, setDirty] = useState(false);
+  const channelIdRef = useRef(channel.id);
+
+  const syncVoices = useCallback(ch => {
+    setProvider(ch.voice_settings.provider);
+    setVoiceOne(ch.voice_settings.voice_one);
+    setVoiceTwo(ch.voice_settings.voice_two);
+    setVoiceThree(ch.story_profile?.voice_three || '');
+  }, []);
+
+  useEffect(() => {
+    if (channel.id !== channelIdRef.current) {
+      channelIdRef.current = channel.id;
+      syncVoices(channel);
+      setDirty(false);
+      return;
+    }
+    if (!dirty) {
+      syncVoices(channel);
+    }
+  }, [channel, dirty, syncVoices]);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    try {
+      const response = await save(channel.id, {
+        provider,
+        voice_one: voiceOne,
+        voice_two: voiceTwo,
+        voice_three: provider === 'offline' ? '' : voiceThree,
+      });
+      if (response?.story_profile) {
+        setVoiceThree(response.story_profile.voice_three || '');
+      }
+      setDirty(false);
+    } catch {
+      // Error banner is displayed by parent ContentFactory state.
+    }
+  }
+  return <form className="space-y-4" onSubmit={handleSubmit}>
     <div><h3 className="text-ink font-semibold">Character voices</h3><p className="text-sm text-muted mt-1">Choose how dialogue is spoken when the next video is rendered.</p></div>
     <label className="block text-sm text-ink" htmlFor={`voice-provider-${channel.id}`}>Voice engine</label>
-    <select id={`voice-provider-${channel.id}`} className="input-field w-full" value={provider} onChange={e => { const next = e.target.value; setProvider(next); setVoiceOne(next === 'mithi' ? 'charvi' : next === 'kokoro' ? 'af_heart' : 'en-US-Neural2-F'); setVoiceTwo(next === 'mithi' ? 'anirban' : next === 'kokoro' ? 'am_adam' : 'en-US-Neural2-D'); }}>
+    <select id={`voice-provider-${channel.id}`} className="input-field w-full" value={provider} onChange={e => { const next = e.target.value; setProvider(next); setVoiceOne(next === 'mithi' ? 'charvi' : next === 'kokoro' ? 'af_heart' : 'en-US-Neural2-F'); setVoiceTwo(next === 'mithi' ? 'anirban' : next === 'kokoro' ? 'am_adam' : 'en-US-Neural2-D'); setVoiceThree(''); setDirty(true); }}>
       <option value="offline">Basic offline voices</option><option value="mithi">Mithi local Hindi voices</option><option value="kokoro">Kokoro offline voices</option><option value="google">Google Cloud Neural2</option>
     </select>
     {provider !== 'offline' && <>
-      <div className="grid sm:grid-cols-2 gap-4">{[[voiceOne, setVoiceOne, 'First character'], [voiceTwo, setVoiceTwo, 'Second character']].map(([value, setter, label]) => <label key={label} className="text-sm text-ink space-y-2"><span className="block">{label}</span><select className="input-field w-full" value={value} onChange={e => setter(e.target.value)}>{provider === 'mithi' ? Object.entries(mithiVoiceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>) : provider === 'kokoro' ? Object.entries(kokoroVoiceNames).map(([group, voices]) => <optgroup key={group} label={group}>{Object.entries(voices).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>) : Object.entries(voiceNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>)}</div>
+      <div className="grid sm:grid-cols-3 gap-4">
+        {[[voiceOne, setVoiceOne, 'First character', false], [voiceTwo, setVoiceTwo, 'Second character', false], [voiceThree, setVoiceThree, 'Third character (optional)', true]].map(([value, setter, label, allowEmpty]) => (
+          <label key={label} className="text-sm text-ink space-y-2"><span className="block">{label}</span><select className="input-field w-full" value={value} onChange={e => { setter(e.target.value); setDirty(true); }}><VoiceSelectOptions provider={provider} includeAuto={allowEmpty} /></select></label>
+        ))}
+      </div>
       <p className="text-sm text-muted">{provider === 'mithi' ? 'Hindi speech runs locally without a speech API key. The model must be installed on the server.' : provider === 'kokoro' ? 'Runs locally on the server using English voices. No speech API key is required.' : 'Requires Google Cloud Text-to-Speech credentials and billing setup. This workspace limits requests to 750,000 characters per UTC month; other Google usage is not included.'}</p>
     </>}
-    <button className="btn-ghost px-4 py-2" disabled={busy}>Save voices</button>
+    <div className="flex flex-wrap items-center gap-3"><button className="btn-ghost px-4 py-2" disabled={busy}>Save voices</button>{dirty && <button type="button" className="btn-quiet px-3 py-2 text-sm" disabled={busy} onClick={() => { syncVoices(channel); setDirty(false); }}>Reload saved voices</button>}</div>
   </form>;
 }
 
@@ -171,10 +247,14 @@ function ClipSources({ channel }) {
   </div>;
 }
 
-function ProjectSettings({ channel, busy, save, disconnectAccount, retryProduction }) {
+export function ProjectSettings({ channel, busy, save, disconnectAccount, retryProduction }) {
   const [style, setStyle] = useState(channel.settings.style);
   const [visualStyle, setVisualStyle] = useState(channel.settings.visual_style || 'illustrated');
   const [language, setLanguage] = useState(channel.settings.language || 'en');
+  const [scenePreset, setScenePreset] = useState(channel.story_profile?.scene_preset || 'auto');
+  const [captionsEnabled, setCaptionsEnabled] = useState(channel.story_profile?.captions_enabled ?? true);
+  const [musicEnabled, setMusicEnabled] = useState(channel.story_profile?.music_enabled ?? true);
+  const [characters, setCharacters] = useState(channel.story_profile?.characters || []);
   const [dailyTarget, setDailyTarget] = useState(channel.settings.daily_target);
   const [publishingMode, setPublishingMode] = useState(channel.settings.publishing_mode);
   const [customSchedule, setCustomSchedule] = useState((channel.settings.schedule_times || []).length > 0);
@@ -183,9 +263,41 @@ function ProjectSettings({ channel, busy, save, disconnectAccount, retryProducti
     const zone = channel.settings.schedule_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     return zone === 'Asia/Calcutta' ? 'Asia/Kolkata' : zone;
   });
+  const [dirty, setDirty] = useState(false);
+  const channelIdRef = useRef(channel.id);
+
+  const syncFromChannel = useCallback(ch => {
+    setStyle(ch.settings.style);
+    setVisualStyle(ch.settings.visual_style || 'illustrated');
+    setLanguage(ch.settings.language || 'en');
+    setScenePreset(ch.story_profile?.scene_preset || 'auto');
+    setCaptionsEnabled(ch.story_profile?.captions_enabled ?? true);
+    setMusicEnabled(ch.story_profile?.music_enabled ?? true);
+    setCharacters(ch.story_profile?.characters || []);
+    setDailyTarget(ch.settings.daily_target);
+    setPublishingMode(ch.settings.publishing_mode);
+    setCustomSchedule((ch.settings.schedule_times || []).length > 0);
+    setScheduleTimes(ch.settings.schedule_times || []);
+    const zone = ch.settings.schedule_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    setScheduleTimezone(zone === 'Asia/Calcutta' ? 'Asia/Kolkata' : zone);
+  }, []);
+
+  useEffect(() => {
+    if (channel.id !== channelIdRef.current) {
+      channelIdRef.current = channel.id;
+      syncFromChannel(channel);
+      setDirty(false);
+      return;
+    }
+    if (!dirty) {
+      syncFromChannel(channel);
+    }
+  }, [channel, dirty, syncFromChannel]);
+
   const timezones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
   const timezoneOptions = [...new Set([scheduleTimezone, 'UTC', ...timezones])];
   function changeTarget(value) {
+    setDirty(true);
     setDailyTarget(value);
     const count = Number(value);
     if (Number.isInteger(count) && count >= 1 && count <= 20) {
@@ -195,6 +307,26 @@ function ProjectSettings({ channel, busy, save, disconnectAccount, retryProducti
       }));
     }
   }
+  function addCharacter() {
+    if (characters.length >= 4) return;
+    const defaults = [
+      { name: 'Maya', role: 'practical lead', presentation: 'woman', skin_tone: 'warm', hair_style: 'long_wavy', hair_color: 'black', outfit_style: 'sweater', outfit_color: 'terracotta', accessory: 'none', prop: 'laptop', voice: '' },
+      { name: 'Jordan', role: 'counterpart', presentation: 'man', skin_tone: 'fair', hair_style: 'short_part', hair_color: 'espresso', outfit_style: 'polo', outfit_color: 'teal', accessory: 'none', prop: 'coffee_cup', voice: '' },
+      { name: 'Priya', role: 'teammate', presentation: 'woman', skin_tone: 'tan', hair_style: 'ponytail', hair_color: 'black', outfit_style: 'blazer', outfit_color: 'sage', accessory: 'glasses', prop: 'clipboard', voice: '' },
+      { name: 'Alex', role: 'guest', presentation: 'person', skin_tone: 'medium', hair_style: 'curly', hair_color: 'chestnut', outfit_style: 'hoodie', outfit_color: 'plum', accessory: 'none', prop: 'phone', voice: '' },
+    ];
+    setCharacters(curr => [...curr, defaults[curr.length % defaults.length]]);
+    setDirty(true);
+  }
+  function updateCharacter(index, field, value) {
+    setCharacters(curr => curr.map((item, i) => i === index ? { ...item, [field]: value } : item));
+    setDirty(true);
+  }
+  function removeCharacter(index) {
+    setCharacters(curr => curr.filter((_, i) => i !== index));
+    setDirty(true);
+  }
+  const activeProvider = channel.voice_settings?.provider || 'offline';
   return <div className="space-y-6">
     <section className="rounded-2xl border border-rule bg-paper2 p-5 sm:p-6 space-y-4">
       <div><h3 className="text-lg text-ink font-semibold">Connected accounts</h3><p className="text-sm text-muted mt-1">Choose where this project publishes.</p></div>
@@ -210,34 +342,64 @@ function ProjectSettings({ channel, busy, save, disconnectAccount, retryProducti
         : channel.connections.instagram.available ? <a className="text-brass underline" href={`/api/factory/channels/${channel.id}/instagram/connect`}>Connect Instagram</a>
           : <p className="text-sm text-muted">Instagram connection needs a Meta app and a professional account.</p>}</div></div>
     </section>
-    <form className="space-y-6" onSubmit={e => { e.preventDefault(); save(channel.id, { style, visual_style: visualStyle, language, daily_target: Number(dailyTarget), publishing_mode: publishingMode, schedule_times: customSchedule ? scheduleTimes : [], schedule_timezone: customSchedule ? scheduleTimezone : null }); }}>
+    <form className="space-y-6" onSubmit={async e => { e.preventDefault(); try { const response = await save(channel.id, { style, visual_style: visualStyle, language, daily_target: Number(dailyTarget), publishing_mode: publishingMode, schedule_times: customSchedule ? scheduleTimes : [], schedule_timezone: customSchedule ? scheduleTimezone : null, ...(channel.content_type !== 'gaming_clips' ? { story_profile: { scene_preset: scenePreset, captions_enabled: captionsEnabled, music_enabled: musicEnabled, voice_three: channel.story_profile?.voice_three || '', characters } } : {}) }); if (response?.story_profile) { setScenePreset(response.story_profile.scene_preset || 'auto'); setCaptionsEnabled(response.story_profile.captions_enabled ?? true); setMusicEnabled(response.story_profile.music_enabled ?? true); setCharacters(response.story_profile.characters || []); } setDirty(false); } catch { /* error shown in parent banner */ } }}>
       <section className="rounded-2xl border border-rule bg-paper2 p-5 sm:p-6 space-y-3"><div><h3 className="text-lg text-ink font-semibold">Creative direction</h3><p className="text-sm text-muted mt-1">Guide the stories this project creates.</p></div>
-      {['mystery_stories', 'custom_stories'].includes(channel.content_type) && <div className="space-y-2"><label className="block text-sm text-ink" htmlFor={`visual-style-${channel.id}`}>Visual style</label><select id={`visual-style-${channel.id}`} className="input-field w-full" value={visualStyle} onChange={e => setVisualStyle(e.target.value)}>{channel.content_type !== 'custom_stories' && <option value="illustrated">Classic illustrated</option>}<option value="motion_comic">Prompt-directed motion comic</option></select><p className="text-sm text-muted">Motion comic generates illustrations with Cloudflare Workers AI. Configure a free-plan account on the server. Changes apply to future renders.</p></div>}
-      {channel.content_type !== 'gaming_clips' && <div className="space-y-2"><label className="block text-sm text-ink" htmlFor={`language-${channel.id}`}>Video language</label><select id={`language-${channel.id}`} className="input-field w-full" value={language} onChange={e => setLanguage(e.target.value)}><option value="en">English</option><option value="hi">Hindi</option></select><p className="text-sm text-muted">Changing the language sets the matching local voice engine for future videos.</p></div>}
-      {channel.content_type === 'custom_stories' && <VisualPreset id={`artwork-theme-${channel.id}`} direction={style} setDirection={setStyle} />}
+      {['mystery_stories', 'custom_stories'].includes(channel.content_type) && <div className="space-y-2"><label className="block text-sm text-ink" htmlFor={`visual-style-${channel.id}`}>Visual style</label><select id={`visual-style-${channel.id}`} className="input-field w-full" value={visualStyle} onChange={e => { setVisualStyle(e.target.value); setDirty(true); }}><option value="illustrated">Cohesive illustrated animation (local, free)</option><option value="motion_comic">Prompt-directed motion comic (Cloudflare Workers AI)</option></select><p className="text-sm text-muted">Illustrated animation renders locally with consistent characters and shot changes. Motion comic uses Cloudflare Workers AI. Changes apply to future renders.</p></div>}
+      {channel.content_type !== 'gaming_clips' && <div className="space-y-2"><label className="block text-sm text-ink" htmlFor={`language-${channel.id}`}>Video language</label><select id={`language-${channel.id}`} className="input-field w-full" value={language} onChange={e => { setLanguage(e.target.value); setDirty(true); }}><option value="en">English</option><option value="hi">Hindi</option></select><p className="text-sm text-muted">Changing the language sets the matching local voice engine and metadata language for future videos.</p></div>}
+      {channel.content_type === 'custom_stories' && <VisualPreset id={`artwork-theme-${channel.id}`} direction={style} setDirection={next => { setStyle(next); setDirty(true); }} />}
       <label className="block text-sm text-ink" htmlFor={`style-${channel.id}`}>Creative direction</label>
-      <textarea id={`style-${channel.id}`} className="input-field w-full" rows={3} maxLength={2000} value={style} onChange={e => setStyle(e.target.value)} placeholder="e.g. Short, funny workplace stories with a surprise ending" />
+      <textarea id={`style-${channel.id}`} className="input-field w-full" rows={3} maxLength={2000} value={style} onChange={e => { setStyle(e.target.value); setDirty(true); }} placeholder="e.g. Short, funny stories with a clear hook, relatable tension, and a surprising payoff" />
       <p className="text-sm text-muted">Used when generating ideas and scripts for story projects.</p></section>
+      {channel.content_type !== 'gaming_clips' && <section className="rounded-2xl border border-rule bg-paper2 p-5 sm:p-6 space-y-4">
+        <div><h3 className="text-lg text-ink font-semibold">Scene, captions & cast</h3><p className="text-sm text-muted mt-1">Customize the room setting, captions, music bed, and recurring characters for this channel.</p></div>
+        <div className="grid sm:grid-cols-2 gap-4">
+          <label className="text-sm text-ink space-y-2"><span className="block">Scene setting</span><select className="input-field w-full" value={scenePreset} onChange={e => { setScenePreset(e.target.value); setDirty(true); }}>{sceneOptions.map(([val, label]) => <option key={val} value={val}>{label}</option>)}</select></label>
+          <div className="space-y-3 pt-1">
+            <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={captionsEnabled} onChange={e => { setCaptionsEnabled(e.target.checked); setDirty(true); }} /> Show timed captions</label>
+            <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={musicEnabled} onChange={e => { setMusicEnabled(e.target.checked); setDirty(true); }} /> Include subtle background music bed</label>
+          </div>
+        </div>
+        <div className="border-t border-rule pt-4 space-y-3">
+          <div className="flex items-center justify-between gap-2"><div><h4 className="text-sm font-semibold text-ink">Cast & character alignment</h4><p className="text-xs text-muted">Keep character names, appearances, and voices consistent across episodes.</p></div>{characters.length < 4 && <button type="button" className="btn-ghost px-3 py-1.5 text-sm" onClick={addCharacter}>Add character</button>}</div>
+          {characters.length === 0 && <p className="text-xs text-muted">Using default cast for this project type and language. Add characters to define a custom cast.</p>}
+          <div className="space-y-3">{characters.map((char, idx) => <div key={idx} className="rounded-xl border border-rule p-3 space-y-3">
+            <div className="flex items-center justify-between gap-2"><span className="text-xs font-mono text-muted">Character {idx + 1}</span><button type="button" className="text-xs text-danger hover:underline" onClick={() => removeCharacter(idx)}>Remove</button></div>
+            <div className="grid sm:grid-cols-3 gap-3">
+              <label className="text-xs text-ink space-y-1"><span className="block">Name</span><input className="input-field w-full" maxLength={28} required value={char.name} onChange={e => updateCharacter(idx, 'name', e.target.value)} /></label>
+              <label className="text-xs text-ink space-y-1"><span className="block">Role</span><input className="input-field w-full" maxLength={80} value={char.role || ''} onChange={e => updateCharacter(idx, 'role', e.target.value)} placeholder="e.g. designer" /></label>
+              <label className="text-xs text-ink space-y-1"><span className="block">Presentation</span><select className="input-field w-full" value={char.presentation || 'auto'} onChange={e => updateCharacter(idx, 'presentation', e.target.value)}>{presentationOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+              <label className="text-xs text-ink space-y-1"><span className="block">Skin tone</span><select className="input-field w-full" value={char.skin_tone || 'warm'} onChange={e => updateCharacter(idx, 'skin_tone', e.target.value)}>{skinOptions.map(v => <option key={v} value={v}>{v}</option>)}</select></label>
+              <label className="text-xs text-ink space-y-1"><span className="block">Hair style</span><select className="input-field w-full" value={char.hair_style || 'short_part'} onChange={e => updateCharacter(idx, 'hair_style', e.target.value)}>{hairStyleOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+              <label className="text-xs text-ink space-y-1"><span className="block">Hair color</span><select className="input-field w-full" value={char.hair_color || 'black'} onChange={e => updateCharacter(idx, 'hair_color', e.target.value)}>{hairColorOptions.map(v => <option key={v} value={v}>{v}</option>)}</select></label>
+              <label className="text-xs text-ink space-y-1"><span className="block">Outfit</span><select className="input-field w-full" value={char.outfit_style || 'polo'} onChange={e => updateCharacter(idx, 'outfit_style', e.target.value)}>{outfitStyleOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+              <label className="text-xs text-ink space-y-1"><span className="block">Outfit color</span><select className="input-field w-full" value={char.outfit_color || 'teal'} onChange={e => updateCharacter(idx, 'outfit_color', e.target.value)}>{outfitColorOptions.map(v => <option key={v} value={v}>{v}</option>)}</select></label>
+              <label className="text-xs text-ink space-y-1"><span className="block">Accessory</span><select className="input-field w-full" value={char.accessory || 'none'} onChange={e => updateCharacter(idx, 'accessory', e.target.value)}>{accessoryOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+              <label className="text-xs text-ink space-y-1"><span className="block">Prop</span><select className="input-field w-full" value={char.prop || 'auto'} onChange={e => updateCharacter(idx, 'prop', e.target.value)}>{propOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+              {activeProvider !== 'offline' && <label className="text-xs text-ink space-y-1 sm:col-span-2"><span className="block">Assigned voice</span><select className="input-field w-full" value={char.voice || ''} onChange={e => updateCharacter(idx, 'voice', e.target.value)}><VoiceSelectOptions provider={activeProvider} includeAuto /></select></label>}
+            </div>
+          </div>)}</div>
+        </div>
+      </section>}
       <section className="rounded-2xl border border-rule bg-paper2 p-5 sm:p-6 space-y-4"><div><h3 className="text-lg text-ink font-semibold">Publishing schedule</h3><p className="text-sm text-muted mt-1">Set your daily target and preferred posting times.</p></div>
       <label className="block text-sm text-ink" htmlFor={`target-${channel.id}`}>Videos per day</label>
       <input id={`target-${channel.id}`} className="input-field w-full" type="number" min="1" max="20" required value={dailyTarget} onChange={e => changeTarget(e.target.value)} />
       <div className="rounded-xl border border-rule bg-paper2 p-4 space-y-4">
         <div><h4 className="text-sm font-semibold text-ink">Publishing times</h4><p className="text-sm text-muted mt-1">Choose when each day's videos should post. The same video is scheduled for both connected platforms.</p></div>
-        <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={customSchedule} onChange={e => { setCustomSchedule(e.target.checked); if (e.target.checked) changeTarget(dailyTarget); }} /> Choose specific times</label>
+        <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={customSchedule} onChange={e => { setCustomSchedule(e.target.checked); setDirty(true); if (e.target.checked) changeTarget(dailyTarget); }} /> Choose specific times</label>
         {customSchedule && <>
           <label className="block text-sm text-ink" htmlFor={`zone-${channel.id}`}>Time zone</label>
-          <select id={`zone-${channel.id}`} className="input-field w-full" value={scheduleTimezone} onChange={e => setScheduleTimezone(e.target.value)}>{timezoneOptions.map(zone => <option value={zone} key={zone}>{zone.replaceAll('_', ' ')}</option>)}</select>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">{scheduleTimes.map((value, index) => <label key={index} className="text-sm text-ink space-y-1"><span className="block">Post {index + 1}</span><input type="time" required aria-label={`Post ${index + 1} time`} className="input-field w-full" value={value} onChange={e => setScheduleTimes(current => current.map((time, i) => i === index ? e.target.value : time))} /></label>)}</div>
+          <select id={`zone-${channel.id}`} className="input-field w-full" value={scheduleTimezone} onChange={e => { setScheduleTimezone(e.target.value); setDirty(true); }}>{timezoneOptions.map(zone => <option value={zone} key={zone}>{zone.replaceAll('_', ' ')}</option>)}</select>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">{scheduleTimes.map((value, index) => <label key={index} className="text-sm text-ink space-y-1"><span className="block">Post {index + 1}</span><input type="time" required aria-label={`Post ${index + 1} time`} className="input-field w-full" value={value} onChange={e => { setScheduleTimes(current => current.map((time, i) => i === index ? e.target.value : time)); setDirty(true); }} /></label>)}</div>
           <p className="text-sm text-muted">Saving changes moves pending posts to the next available times. Posts already published or in progress are not changed.</p>
           {new Set(scheduleTimes).size !== scheduleTimes.length && <p role="alert" className="text-sm text-danger">Choose a different time for each post.</p>}
         </>}
       </div>
       <label className="block text-sm text-ink" htmlFor={`mode-${channel.id}`}>Publishing preference</label>
-      <select id={`mode-${channel.id}`} className="input-field w-full" value={publishingMode} onChange={e => setPublishingMode(e.target.value)}>
+      <select id={`mode-${channel.id}`} className="input-field w-full" value={publishingMode} onChange={e => { setPublishingMode(e.target.value); setDirty(true); }}>
         <option value="manual">Manual publishing</option><option value="automatic">Automatic publishing</option>
       </select>
       <p className="text-sm text-muted">Automatic mode creates and publishes stories without review. Manual mode lets you review ideas, scripts, and videos.{!customSchedule && ' Existing scheduled posts keep their times; new posts are spaced throughout the day.'}</p>
-      </section><button className="btn-primary px-5 py-2.5" disabled={busy || (customSchedule && (scheduleTimes.length !== Number(dailyTarget) || new Set(scheduleTimes).size !== scheduleTimes.length))}>Save settings</button>
+      </section><div className="flex flex-wrap items-center gap-3"><button className="btn-primary px-5 py-2.5" disabled={busy || (customSchedule && (scheduleTimes.length !== Number(dailyTarget) || new Set(scheduleTimes).size !== scheduleTimes.length))}>Save settings</button>{dirty && <button type="button" className="btn-ghost px-4 py-2 text-sm" disabled={busy} onClick={() => { syncFromChannel(channel); setDirty(false); }}>Reload saved settings</button>}</div>
     </form>
     {channel.auto_production.status === 'failed' && <div role="alert" className="text-sm text-danger">
       <p>{channel.auto_production.error || 'Automatic production stopped.'}</p>
@@ -252,7 +414,7 @@ function StoryArtwork({ idea }) {
   const [file, setFile] = useState(null);
   const [message, setMessage] = useState('');
   const [uploading, setUploading] = useState(false);
-  const speakers = [...new Set((idea.script || '').split('\n').map(line => line.match(/^\s*([\w][\w .-]{0,28}):\s*\S/)?.[1]).filter(name => name && !['title', 'scene', 'setting', 'narration', 'hook', 'description'].includes(name.toLowerCase())))].slice(0, 3);
+  const speakers = [...new Set((idea.script || '').split('\n').map(line => line.match(/^\s*([\p{L}\p{N}_][\p{L}\p{N}\p{M}_ .'\u2019-]{0,27}):\s*\S/u)?.[1]).filter(name => name && !['title', 'scene', 'setting', 'narration', 'hook', 'description'].includes(name.toLowerCase())))].slice(0, 3);
   async function upload(event) {
     event.preventDefault(); if (!file) return;
     setUploading(true); setMessage('');
@@ -335,6 +497,7 @@ export default function ContentFactory() {
   const [creativeDirection, setCreativeDirection] = useState('');
   const [newVisualStyle, setNewVisualStyle] = useState('illustrated');
   const [newLanguage, setNewLanguage] = useState('en');
+  const [newScenePreset, setNewScenePreset] = useState('auto');
   const [ideas, setIdeas] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -405,8 +568,8 @@ export default function ContentFactory() {
     event.preventDefault(); setBusy(true); setError('');
     try {
       const created = await apiJson('/api/factory/channels', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, content_type: type, style: creativeDirection, language: type === 'gaming_clips' ? 'en' : newLanguage, visual_style: ['mystery_stories', 'custom_stories'].includes(type) ? newVisualStyle : 'illustrated' }) });
-      setName(''); setCreativeDirection(''); setNewVisualStyle('illustrated'); setNewLanguage('en'); setShowCreate(false); openProject(created.id); await refresh();
+        body: JSON.stringify({ name, content_type: type, style: creativeDirection, language: type === 'gaming_clips' ? 'en' : newLanguage, visual_style: ['mystery_stories', 'custom_stories'].includes(type) ? newVisualStyle : 'illustrated', ...(type !== 'gaming_clips' ? { story_profile: { scene_preset: newScenePreset, captions_enabled: true, music_enabled: true, voice_three: '', characters: [] } } : {}) }) });
+      setName(''); setCreativeDirection(''); setNewVisualStyle('illustrated'); setNewLanguage('en'); setNewScenePreset('auto'); setShowCreate(false); openProject(created.id); await refresh();
     } catch (e) { setError(e.detail || 'Could not create channel.'); }
     finally { setBusy(false); }
   }
@@ -430,17 +593,19 @@ export default function ContentFactory() {
   async function saveSettings(channelId, settings) {
     setBusy(true); setError('');
     try {
-      await apiJson(`/api/factory/channels/${channelId}/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) });
+      const result = await apiJson(`/api/factory/channels/${channelId}/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) });
       await refresh();
-    } catch (e) { setError(e.detail || 'Could not save project settings.'); }
+      return result;
+    } catch (e) { setError(e.detail || 'Could not save project settings.'); throw e; }
     finally { setBusy(false); }
   }
   async function saveVoice(channelId, settings) {
     setBusy(true); setError('');
     try {
-      await apiJson(`/api/factory/channels/${channelId}/voice`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) });
+      const result = await apiJson(`/api/factory/channels/${channelId}/voice`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) });
       await refresh();
-    } catch (e) { setError(e.detail || 'Could not save voices.'); }
+      return result;
+    } catch (e) { setError(e.detail || 'Could not save voices.'); throw e; }
     finally { setBusy(false); }
   }
   async function disconnectAccount(channelId, platform) {
@@ -489,9 +654,9 @@ export default function ContentFactory() {
       {showCreate && <form onSubmit={submitChannel} className="card p-5 sm:p-6 space-y-4">
         <div><h2 className="font-display text-xl text-ink">Create a project</h2><p className="text-sm text-muted mt-1">Organize stories, voices and publishing for one channel.</p></div>
         <div className="grid sm:grid-cols-2 gap-4"><label className="text-sm text-ink space-y-2"><span className="block">Project name</span><input className="input-field w-full" value={name} onChange={e => setName(e.target.value)} maxLength={100} placeholder="e.g. Workplace stories" required /></label>
-          <label className="text-sm text-ink space-y-2"><span className="block">Content type</span><select className="input-field w-full" value={type} onChange={e => { setType(e.target.value); if (e.target.value === 'custom_stories') setNewVisualStyle('motion_comic'); }}>{Object.entries(types).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
-        {type !== 'gaming_clips' && <label className="block text-sm text-ink space-y-2"><span className="block">Video language</span><select className="input-field w-full" value={newLanguage} onChange={e => setNewLanguage(e.target.value)}><option value="en">English</option><option value="hi">Hindi</option></select></label>}
-        {['mystery_stories', 'custom_stories'].includes(type) && <div className="space-y-2"><label htmlFor="project-visual-style" className="block text-sm text-ink">Visual style</label><select id="project-visual-style" className="input-field w-full" value={newVisualStyle} onChange={e => setNewVisualStyle(e.target.value)}>{type !== 'custom_stories' && <option value="illustrated">Classic illustrated</option>}<option value="motion_comic">Prompt-directed motion comic</option></select><p className="text-sm text-muted">Motion comic generates artwork using a Cloudflare Workers AI account. The free plan has daily limits.</p></div>}
+          <label className="text-sm text-ink space-y-2"><span className="block">Content type</span><select className="input-field w-full" value={type} onChange={e => { setType(e.target.value); if (e.target.value === 'workplace_skits') setNewVisualStyle('illustrated'); }}>{Object.entries(types).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div>
+        {type !== 'gaming_clips' && <div className="grid sm:grid-cols-2 gap-4"><label className="block text-sm text-ink space-y-2"><span className="block">Video language</span><select className="input-field w-full" value={newLanguage} onChange={e => setNewLanguage(e.target.value)}><option value="en">English</option><option value="hi">Hindi</option></select></label><label className="block text-sm text-ink space-y-2"><span className="block">Scene setting</span><select className="input-field w-full" value={newScenePreset} onChange={e => setNewScenePreset(e.target.value)}>{sceneOptions.map(([val, label]) => <option key={val} value={val}>{label}</option>)}</select></label></div>}
+        {['mystery_stories', 'custom_stories'].includes(type) && <div className="space-y-2"><label htmlFor="project-visual-style" className="block text-sm text-ink">Visual style</label><select id="project-visual-style" className="input-field w-full" value={newVisualStyle} onChange={e => setNewVisualStyle(e.target.value)}><option value="illustrated">Cohesive illustrated animation (local, free)</option><option value="motion_comic">Prompt-directed motion comic (Cloudflare Workers AI)</option></select><p className="text-sm text-muted">Illustrated animation runs locally without extra API keys. Motion comic uses a Cloudflare Workers AI account.</p></div>}
         {type === 'custom_stories' && <VisualPreset id="new-artwork-theme" direction={creativeDirection} setDirection={setCreativeDirection} />}
         <div className="space-y-2"><label htmlFor="project-creative-direction" className="block text-sm text-ink">What kind of videos do you want to create? <span className="text-muted">(optional)</span></label>
           <textarea id="project-creative-direction" className="input-field w-full" rows={4} maxLength={2000} value={creativeDirection} onChange={e => setCreativeDirection(e.target.value)} placeholder={type === 'workplace_skits' ? 'e.g. Funny office conversations about difficult managers, with dry humor and a surprise ending.' : type === 'mystery_stories' ? 'e.g. Fictional mysteries with a curious opening, hidden clues and a surprising reveal.' : type === 'custom_stories' ? 'e.g. Hindi family dramas with warm watercolor illustrations, natural dialogue and emotional endings.' : 'e.g. Fast-paced gaming highlights with funny reactions and memorable missions.'}/>

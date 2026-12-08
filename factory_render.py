@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wave
 import unicodedata
@@ -16,10 +17,14 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, features
 
+import factory_cast
+
 MAX_LINES = 16
 MAX_LINE_LENGTH = 150
+MAX_SPEAKERS = 4
 CAPTION_FONT_SIZE = 46
 CAPTION_TEXT_WIDTH = 440
+_SPEAKER_LINE_RE = factory_cast.SPEAKER_LINE_RE
 
 
 class RenderQualityError(Exception):
@@ -70,22 +75,34 @@ def _validate_video(path, ffprobe_command='ffprobe'):
 
 
 def dialogue_lines(script):
-    """Extract clearly labelled dialogue; scene directions are not spoken."""
+    """Extract clearly labelled dialogue; reject malformed speaker lines."""
     lines = []
-    for raw in script.splitlines():
-        match = re.match(r'^\s*([\w][\w .-]{0,28}):\s*(\S.*)$', raw)
+    for lineno, raw in enumerate(script.splitlines(), 1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith(('[', '(', '#')):
+            continue
+        match = _SPEAKER_LINE_RE.match(raw)
         if not match:
+            colon_match = re.match(r'^\s*([^\n:]{1,60}?)\s*:\s*(.*)$', raw)
+            if colon_match:
+                label = colon_match.group(1).strip()
+                if label.lower() in {'title', 'scene', 'setting', 'narration', 'hook', 'description'}:
+                    continue
+                raise ValueError(f'Invalid speaker label "{label}" on line {lineno}.')
             continue
         speaker, text = match.groups()
         if speaker.lower() in {'title', 'scene', 'setting', 'narration', 'hook', 'description'}:
             continue
         text = re.sub(r'\[[^\]]*\]|\([^)]*\)', '', text).strip().strip('"')
-        if text:
-            if len(text) > MAX_LINE_LENGTH:
-                raise ValueError(f'Keep each dialogue line under {MAX_LINE_LENGTH} characters; split long lines.')
-            lines.append((speaker.strip(), text))
+        if not text:
+            raise ValueError(f'Empty dialogue on line {lineno} for speaker "{speaker.strip()}".')
+        if len(text) > MAX_LINE_LENGTH:
+            raise ValueError(f'Keep each dialogue line under {MAX_LINE_LENGTH} characters; split long lines.')
+        lines.append((unicodedata.normalize('NFC', re.sub(r'\s+', ' ', speaker).strip()), text))
     if not lines or len(lines) > MAX_LINES:
         raise ValueError('Use 1–16 lines of dialogue in the form Character: dialogue.')
+    if len({factory_cast._normalize_speaker_name(s) for s, _ in lines}) > MAX_SPEAKERS:
+        raise ValueError(f'Use up to {MAX_SPEAKERS} distinct speakers per script.')
     return lines
 
 
@@ -322,11 +339,24 @@ def _voice_presentation(voice_settings, speaker_index):
     return 'person'
 
 
-def _artwork_folder(script, voice_settings):
-    # Artwork is tied to both story and selected voice presentation. Changing
-    # either must not reuse images made for a different voice assignment.
-    voices = [_voice_presentation(voice_settings, index) for index in range(3)]
-    key = json.dumps({'script': script, 'voices': voices}, ensure_ascii=False, sort_keys=True)
+def _artwork_folder(script, voice_settings, resolved_cast=None):
+    # Artwork is tied to story, voice assignment, and resolved character presentation.
+    if resolved_cast:
+        cast_sig = [
+            {
+                'key': char.get('key'),
+                'slot': char.get('slot'),
+                'presentation': char.get('presentation'),
+                'voice': char.get('voice'),
+                'hair_style': char.get('hair_style'),
+                'hair_color': char.get('hair_color'),
+                'outfit_color': char.get('outfit_color'),
+            }
+            for char in resolved_cast
+        ]
+    else:
+        cast_sig = [_voice_presentation(voice_settings, index) for index in range(3)]
+    key = json.dumps({'script': script, 'voices': cast_sig}, ensure_ascii=False, sort_keys=True)
     return 'artwork-' + hashlib.sha256(key.encode('utf-8')).hexdigest()[:20]
 
 
@@ -343,7 +373,7 @@ def _workplace_scene(script):
     return setting if setting in {'office', 'break room', 'hallway'} else 'office'
 
 
-def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None, content_type='mystery_stories'):
+def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None, content_type='mystery_stories', resolved_cast=None):
     """Generate and retain a small story-specific set; retries reuse completed images."""
     import base64
     import binascii
@@ -354,21 +384,23 @@ def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None,
     if len(cast) > 3:
         raise RenderQualityError('Motion comic supports up to three speakers per story.')
     art_dir.mkdir(parents=True, exist_ok=True)
+    cast_lookup = {char['key']: char for char in (resolved_cast or [])}
+    expected_paths = [art_dir / f'comic-{index}.jpg' for _, index in cast] + [art_dir / 'comic-cutaway.jpg']
     # The Drive scope covers files created by this app; restore these before
     # spending new image-generation quota after a local storage loss.
     if art_dir.parent.parent.name == 'factory':
         library_root = art_dir.parents[2]
-        if (library_root / '.drive-connection.json').is_file() and any(not (art_dir / f'comic-{i}.jpg').is_file() for i in range(len(cast) + 1)):
+        if (library_root / '.drive-connection.json').is_file() and any(not path.is_file() for path in expected_paths):
             from drive_archive import DriveArchive
             try:
-                DriveArchive(library_root).restore_artwork([art_dir / f'comic-{i}.jpg' for i in range(len(cast) + 1)])
+                DriveArchive(library_root).restore_artwork(expected_paths)
             except Exception as exc:
                 raise RenderQualityError('Could not check saved artwork in Google Drive. Reconnect Drive and retry.') from exc
     artwork = {}
     endpoint = f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell'
     with httpx.Client(timeout=httpx.Timeout(120, connect=20), follow_redirects=False) as http:
-        for speaker, index in [*cast, (None, len(cast))]:
-            path = art_dir / f'comic-{index}.jpg'
+        for speaker, index in [*cast, (None, None)]:
+            path = art_dir / ('comic-cutaway.jpg' if speaker is None else f'comic-{index}.jpg')
             if not path.is_file():
                 if not account or not token or not re.fullmatch(r'[0-9a-fA-F]{32}', account):
                     raise RenderQualityError('Add a Cloudflare account ID and Workers AI API token to use motion comics.')
@@ -384,8 +416,11 @@ def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None,
                 setting = setting or ', '.join(scene_terms[:5]) or 'an atmospheric interior at night'
                 visual_note = re.search(r'^\s*\[Visual:\s*([^\]\n]{1,220})\]\s*$', script, re.I | re.M)
                 visual = (visual_note.group(1).strip() if visual_note else 'cinematic illustrated animation film still') if content_type == 'custom_stories' else 'Cinematic illustrated animation film still, moody mystery, rich detail, dramatic amber and midnight blue lighting'
+                char_info = cast_lookup.get(factory_cast._normalize_speaker_name(speaker)) if speaker else None
+                presentation = (char_info.get('presentation') if char_info else None) or (_voice_presentation(voice_settings, index) if index is not None else 'person')
+                role_hint = f", {char_info['role']}" if char_info and char_info.get('role') else ''
                 prompt = (visual + ", vertical portrait framing. "
-                          + ((f"One adult {_voice_presentation(voice_settings, index)}, expressive close-up, no other people. ") if speaker else
+                          + ((f"One adult {presentation}{role_hint}, expressive close-up, no other people. ") if speaker else
                              f"Close-up of {clue or 'an important object in the setting'}, no people. ")
                           + f"Setting elements: {setting}. "
                           + "A single full-bleed image, no text, no letters, no numbers, no subtitles, no logos, no borders.")[:2048]
@@ -425,7 +460,7 @@ def _generate_comic_art(script, cast, credentials, art_dir, voice_settings=None,
                     raise
                 except (httpx.HTTPError, ValueError, KeyError, TypeError, binascii.Error, OSError) as exc:
                     raise RenderQualityError('Cloudflare could not generate artwork. Check the connection and try again.') from exc
-            artwork[speaker.lower() if speaker else '__cutaway__'] = path
+            artwork[factory_cast._normalize_speaker_name(speaker) if speaker else '__cutaway__'] = path
     return artwork
 
 
@@ -511,19 +546,24 @@ def _comic_caption_overlay(path, title, speaker, caption, content_type='mystery_
     image.save(path)
 
 
-def _render_comic_segment(ffmpeg, temp, index, speaker, title, captions, caption_positions, wav, artwork, output, reveal=0, content_type='mystery_stories'):
+def _render_comic_segment(ffmpeg, temp, index, speaker, title, captions, caption_positions, wav, artwork, output, reveal=0, content_type='mystery_stories', captions_enabled=True):
     with wave.open(str(wav), 'rb') as voice:
         duration = voice.getnframes() / voice.getframerate() + .125
     fps = 24
     frame_total = max(1, round(duration * fps))
-    sources = [artwork[speaker.lower()]]
+    sources = [artwork[factory_cast._normalize_speaker_name(speaker)]]
     has_cutaway = index in {0, reveal} and '__cutaway__' in artwork
     if has_cutaway:
         sources.append(artwork['__cutaway__'])
     overlays = []
-    for caption_index, caption in enumerate(captions):
-        overlay = temp / f'{index}-caption-{caption_index}.png'
-        _comic_caption_overlay(overlay, title, speaker, caption, content_type)
+    if captions_enabled:
+        for caption_index, caption in enumerate(captions):
+            overlay = temp / f'{index}-caption-{caption_index}.png'
+            _comic_caption_overlay(overlay, title, speaker, caption, content_type)
+            overlays.append(overlay)
+    else:
+        overlay = temp / f'{index}-title-only.png'
+        _comic_title_only_overlay(overlay, title, content_type)
         overlays.append(overlay)
     command = [ffmpeg, '-v', 'error', '-y']
     for source in sources:
@@ -540,20 +580,37 @@ def _render_comic_segment(ffmpeg, temp, index, speaker, title, captions, caption
     if has_cutaway:
         filters += [f'[1:v]{zoom}[cut]', f"[base][cut]overlay=enable='lt(t,{duration * .42:.4f})'[scene]"]
         current = 'scene'
-    for j in range(len(overlays)):
-        positions = [n for n, value in enumerate(caption_positions) if value == j]
-        if not positions:
-            continue
-        start, end = positions[0] * .125, min(duration, (positions[-1] + 1) * .125)
-        label = f'caption{j}'
-        filters.append(f"[{current}][{len(sources) + j}:v]overlay=enable='gte(t,{start:.4f})*lt(t,{end:.4f})'[{label}]")
-        current = label
+    if captions_enabled:
+        for j in range(len(overlays)):
+            positions = [n for n, value in enumerate(caption_positions) if value == j]
+            if not positions:
+                continue
+            start, end = positions[0] * .125, min(duration, (positions[-1] + 1) * .125)
+            label = f'caption{j}'
+            filters.append(f"[{current}][{len(sources) + j}:v]overlay=enable='gte(t,{start:.4f})*lt(t,{end:.4f})'[{label}]")
+            current = label
+    else:
+        filters.append(f"[{current}][{len(sources)}:v]overlay[title_overlay]")
+        current = 'title_overlay'
     command += ['-filter_complex', ';'.join(filters), '-map', f'[{current}]', '-map', f'{audio_input}:a:0',
                 '-t', f'{duration:.4f}', '-r', str(fps), '-c:v', 'libx264', '-preset', 'ultrafast',
                 '-threads', '1', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
                 '-af', 'adenorm,loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=0.125',
                 '-ar', '24000', '-movflags', '+faststart', str(output)]
     subprocess.run(command, check=True, timeout=240, capture_output=True)
+
+
+def _comic_title_only_overlay(path, title, content_type='mystery_stories'):
+    image = Image.new('RGBA', (720, 1280), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    _rounded(draw, (72, 150, 594, 239), 14, (12, 19, 28, 220))
+    draw.text((92, 164), 'FICTION' if content_type == 'custom_stories' else 'MYSTERY / FICTION', font=_font(18), fill='#e6bb77')
+    title_font = _font(29)
+    label = title.strip()
+    while label and draw.textlength(label, font=title_font) > 475:
+        label = label[:-1]
+    draw.text((92, 190), label, font=title_font, fill='white')
+    image.save(path)
 
 
 def _caption_chunks(text, limit=35):
@@ -661,12 +718,12 @@ def _lip_sync_poses(path, text, frames_per_second=8):
 def _line_emotions(script):
     emotions = []
     for raw in script.splitlines():
-        match = re.match(r'^\s*([\w][\w .-]{0,28}):\s*(\S.*)$', raw)
+        match = _SPEAKER_LINE_RE.match(raw)
         if not match or match.group(1).lower() in {'title', 'scene', 'setting', 'narration', 'hook', 'description'}:
             continue
         spoken = re.sub(r'\[[^\]]*\]|\([^)]*\)', '', match.group(2)).strip().strip('"')
         if spoken:
-            direction = re.search(r'[\[(]\s*(angry|frustrated|surprised|confused|happy|excited|skeptical|awkward|tired|smug|nervous)\s*[\])]', match.group(2), re.I)
+            direction = re.search(r'[\[(]\s*(angry|frustrated|surprised|confused|happy|excited|skeptical|awkward|tired|smug|nervous|worried|sad|deadpan)\s*[\])]', match.group(2), re.I)
             emotions.append(direction.group(1).lower() if direction else 'neutral')
     return emotions
 
@@ -684,34 +741,446 @@ def _save_stage(source, destination):
         path.unlink()
 
 
-def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='ffmpeg', voice_settings=None, content_type='workplace_skits', visual_style='illustrated', image_credentials=None):
+def _rhubarb_mouth_shapes(path, text, frames_per_second=8):
+    if re.search(r'[\u0900-\u097f]', text):
+        return None
+    binary = shutil.which('rhubarb')
+    if not binary:
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix='lip-sync-') as directory:
+            transcript = Path(directory) / 'dialogue.txt'
+            transcript.write_text(text, encoding='utf-8')
+            result = subprocess.run([binary, '--machineReadable', '--threads', '1',
+                                     '--dialogFile', str(transcript), '--exportFormat', 'json', str(path)],
+                                    capture_output=True, text=True, timeout=90, check=True)
+            cues = json.loads(result.stdout)['mouthCues']
+        with wave.open(str(path), 'rb') as voice:
+            count = max(1, (voice.getnframes() * frames_per_second + voice.getframerate() - 1) // voice.getframerate())
+        shapes = {'A': 0, 'X': 0, 'B': 1, 'C': 2, 'D': 2, 'E': 3, 'F': 3, 'G': 1, 'H': 1}
+        poses = []
+        cue_index = 0
+        for frame in range(count):
+            t = (frame + .5) / frames_per_second
+            while cue_index < len(cues) and float(cues[cue_index]['end']) <= t:
+                cue_index += 1
+            cue = cues[cue_index] if cue_index < len(cues) else None
+            poses.append(shapes.get(cue['value'], 0) if cue and float(cue['start']) <= t else 0)
+        return poses
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def _synthesize_offline_speech(speech_command, text, wav, profile, language='en'):
+    """Use espeak-ng (or an explicit custom speech command) with macOS say fallback."""
+    speaker_id = profile.get('slot', 0)
+    presentation = profile.get('presentation', 'person')
+    explicit_cmd = speech_command != 'espeak-ng' or shutil.which(speech_command)
+    if explicit_cmd:
+        cmd = [speech_command, '-s', '155', '-p', str(40 + (speaker_id % 4) * 12), '-w', str(wav)]
+        subprocess.run(cmd, input=text.encode('utf-8'), check=True, timeout=60, capture_output=True)
+        return
+    say_bin = shutil.which('say')
+    if say_bin:
+        if language == 'hi' or re.search(r'[\u0900-\u097f]', text):
+            voice = 'Lekha'
+        elif presentation == 'woman':
+            voice = ('Samantha', 'Flo (English (US))', 'Karen')[speaker_id % 3]
+        elif presentation == 'man':
+            voice = ('Daniel (English (UK))', 'Eddy (English (US))', 'Reed (English (US))')[speaker_id % 3]
+        else:
+            voice = ('Samantha', 'Daniel (English (UK))', 'Reed (English (US))')[speaker_id % 3]
+        subprocess.run(
+            [say_bin, '-v', voice, '-o', str(wav), '--data-format=LEI16@22050', text],
+            check=True, timeout=60, capture_output=True,
+        )
+        return
+    subprocess.run([speech_command, '-s', '155', '-p', str(40 + (speaker_id % 4) * 12),
+                    '-w', str(wav)], input=text.encode('utf-8'), check=True, timeout=60, capture_output=True)
+
+
+def _append_wav_pcm(wav_path, target_samples, sample_rate=24000, pad_seconds=0.0):
+    """Read a validated PCM WAV, resample to 24kHz mono int16 if needed, and pad cleanly."""
+    with wave.open(str(wav_path), 'rb') as voice:
+        src_rate = voice.getframerate()
+        nch = voice.getnchannels()
+        raw = voice.readframes(voice.getnframes())
+    pcm = array.array('h')
+    pcm.frombytes(raw)
+    if sys.byteorder != 'little':
+        pcm.byteswap()
+    if nch > 1:
+        pcm = array.array('h', (sum(pcm[i:i + nch]) // nch for i in range(0, len(pcm), nch)))
+    if src_rate != sample_rate and len(pcm) > 1:
+        out_len = max(1, round(len(pcm) * sample_rate / src_rate))
+        resampled = array.array('h')
+        scale = (len(pcm) - 1) / max(1, out_len - 1)
+        for i in range(out_len):
+            pos = i * scale
+            lo = int(pos)
+            hi = min(len(pcm) - 1, lo + 1)
+            frac = pos - lo
+            resampled.append(int(pcm[lo] * (1.0 - frac) + pcm[hi] * frac))
+        pcm = resampled
+    target_samples.extend(pcm)
+    pad_count = max(0, int(round(pad_seconds * sample_rate)))
+    if pad_count:
+        target_samples.extend(0 for _ in range(pad_count))
+
+
+def _render_illustrated_stage(
+    *,
+    script,
+    original_script,
+    lines,
+    emotions,
+    title,
+    cast,
+    line_wavs,
+    output,
+    temp,
+    ffmpeg_command,
+    scene,
+    captions_enabled,
+    music_enabled,
+    hindi,
+):
+    import factory_stage
+
+    fps = factory_stage.FPS
+    sample_rate = 24000
+    cast_by_key = {char['key']: char for char in cast}
+    anchors = factory_stage.slot_anchors(len(cast), scene)
+    anchor_by_key = {char['key']: anchors[min(i, len(anchors) - 1)] for i, char in enumerate(cast)}
+    shot_plan = factory_stage.build_shot_plan(lines, emotions, original_script)
+
+    renderer = factory_stage.StageRenderer(
+        title,
+        cast,
+        scene,
+        captions_enabled=captions_enabled,
+        hindi=hindi,
+    )
+
+    dialogue_pcm = array.array('h')
+    timeline_events = []  # list of dicts describing each frame batch
+    pause_sec = 4 / fps  # 0.167s crisp turn beat
+
+    for idx, ((speaker, text), wav) in enumerate(zip(lines, line_wavs)):
+        key = speaker.casefold().strip()
+        captions = _caption_chunks(text)
+        if ''.join(''.join(captions).split()) != ''.join(text.split()):
+            raise RenderQualityError('The captions could not be matched to the dialogue. Retry the render.')
+        shapes, activity = factory_stage.detailed_mouth_timeline(
+            wav, text, fps=fps, rhubarb_fn=_rhubarb_mouth_shapes
+        )
+        caption_positions = _caption_positions(captions, activity)
+        # Add 4-frame closed-mouth beat after each spoken line.
+        shapes.extend([0] * 4)
+        caption_positions.extend([len(captions) - 1] * 4)
+        exact_turn_sec = len(shapes) / fps
+
+        with wave.open(str(wav), 'rb') as voice:
+            wav_sec = voice.getnframes() / voice.getframerate()
+        _append_wav_pcm(wav, dialogue_pcm, sample_rate=sample_rate, pad_seconds=max(0.0, exact_turn_sec - wav_sec))
+
+        plan = shot_plan[idx]
+        timeline_events.append({
+            'kind': 'dialogue',
+            'speaker_key': key,
+            'emotion': emotions[idx] if idx < len(emotions) else 'neutral',
+            'shot': plan['shot'],
+            'shapes': shapes,
+            'captions': captions,
+            'caption_positions': caption_positions,
+            'is_ending': idx == len(lines) - 1,
+        })
+
+        # Optional listener reaction beat on key turns or final payoff.
+        react = plan.get('reaction')
+        if react and not plan.get('end_wide_reaction'):
+            react_name, react_emo = react
+            react_key = react_name.casefold().strip()
+            if react_key in cast_by_key:
+                react_frames = 16  # 0.67s
+                _append_silent_frames(dialogue_pcm, react_frames, fps, sample_rate)
+                timeline_events.append({
+                    'kind': 'reaction',
+                    'focus_key': react_key,
+                    'shot': 'speaker',
+                    'frames': react_frames,
+                    'overrides': {react_key: react_emo},
+                    'is_ending': False,
+                })
+        if plan.get('end_wide_reaction'):
+            end_frames = 22  # ~0.92s payoff reaction shot
+            _append_silent_frames(dialogue_pcm, end_frames, fps, sample_rate)
+            end_overrides = {}
+            for char in cast:
+                if char['key'] == key:
+                    end_overrides[char['key']] = emotions[idx] if emotions[idx] != 'neutral' else 'smug'
+                else:
+                    end_overrides[char['key']] = 'worried'
+            timeline_events.append({
+                'kind': 'reaction',
+                'focus_key': None,
+                'shot': 'wide',
+                'frames': end_frames,
+                'overrides': end_overrides,
+                'is_ending': True,
+            })
+
+    # Write combined dialogue WAV + optional procedural music bed.
+    dialogue_wav = temp / 'dialogue_full.wav'
+    if sys.byteorder != 'little':
+        dialogue_pcm.byteswap()
+    with wave.open(str(dialogue_wav), 'wb') as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(sample_rate)
+        out.writeframes(dialogue_pcm.tobytes())
+
+    total_frames = sum(
+        len(ev['shapes']) if ev['kind'] == 'dialogue' else ev['frames']
+        for ev in timeline_events
+    )
+    total_duration = total_frames / fps
+
+    audio_inputs = ['-i', str(dialogue_wav)]
+    if music_enabled:
+        bed_wav = temp / 'music_bed.wav'
+        factory_stage.write_music_bed(total_duration + 0.5, scene, bed_wav, sample_rate=sample_rate)
+        audio_inputs += ['-i', str(bed_wav)]
+        audio_filter = (
+            '[1:a]adenorm,loudnorm=I=-16:TP=-1.5:LRA=11[speech];'
+            '[2:a]volume=0.14[bed];'
+            '[speech][bed]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]'
+        )
+    else:
+        audio_filter = '[1:a]adenorm,loudnorm=I=-16:TP=-1.5:LRA=11[a]'
+
+    complete = temp / 'complete.mp4'
+    cmd = [
+        ffmpeg_command, '-v', 'error', '-y',
+        '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{factory_stage.OUT_W}x{factory_stage.OUT_H}',
+        '-r', str(fps), '-i', '-',
+        *audio_inputs,
+        '-filter_complex', audio_filter,
+        '-map', '0:v:0', '-map', '[a]',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+        '-threads', '2', '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-b:a', '128k', '-ar', str(sample_rate),
+        '-shortest', '-movflags', '+faststart',
+        str(complete),
+    ]
+    low_mem = os.getenv('LOW_MEMORY_MODE', '').strip() in {'1', 'true', 'yes'}
+    stage_cache = factory_stage.ByteLRU(48 * 1024 * 1024 if low_mem else 96 * 1024 * 1024, max_items=2 if low_mem else 4)
+    timeout_env = os.getenv('FACTORY_FFMPEG_TIMEOUT', '').strip()
+    timeout_seconds = float(timeout_env) if timeout_env else max(180.0, total_duration * 4.0)
+    deadline = time.monotonic() + timeout_seconds
+    stderr_path = temp / 'ffmpeg-stderr.log'
+    stderr_file = stderr_path.open('wb')
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr_file)
+    timed_out = threading.Event()
+
+    def _on_ffmpeg_timeout():
+        timed_out.set()
+        try:
+            if proc.poll() is None:
+                proc.kill()
+        except OSError:
+            pass
+
+    watchdog = threading.Timer(max(0.05, timeout_seconds), _on_ffmpeg_timeout)
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        global_frame = 0
+        pipe_broken = False
+        for ev in timeline_events:
+            if pipe_broken:
+                break
+            if ev['kind'] == 'dialogue':
+                shapes = ev['shapes']
+                n_total = len(shapes)
+                speaker_key = ev['speaker_key']
+                focus_x = anchor_by_key.get(speaker_key)
+                shot = ev['shot']
+                emotion = ev['emotion']
+                for n, mouth in enumerate(shapes):
+                    if timed_out.is_set() or time.monotonic() > deadline:
+                        raise RenderQualityError('Video encoding timed out. Retry the render.')
+                    gesture = (n // 18) % 4
+                    blink = (global_frame % 67) in (31, 32)
+                    caption_text = ev['captions'][ev['caption_positions'][n]]
+                    skey = (shot, speaker_key, emotion, mouth, gesture, blink, ev['is_ending'])
+                    stage = stage_cache.get(skey)
+                    if stage is None:
+                        stage = renderer.compose_stage(
+                            active_key=speaker_key,
+                            speaker_emotion=emotion,
+                            mouth=mouth,
+                            gesture=gesture,
+                            blink=blink,
+                            is_ending=ev['is_ending'],
+                            focus_only=speaker_key if shot != 'wide' else None,
+                        )
+                        stage_cache.put(skey, stage, factory_stage.image_bytes(stage))
+                    progress = n / max(1, n_total - 1)
+                    zoom = (1.00 + 0.04 * progress) if shot == 'wide' else (1.56 + 0.09 * progress)
+                    frame_bytes = renderer.frame_from_stage(
+                        stage,
+                        shot=shot,
+                        focus_x=focus_x,
+                        zoom=zoom,
+                        caption_text=caption_text,
+                    )
+                    try:
+                        proc.stdin.write(frame_bytes)
+                    except (BrokenPipeError, OSError):
+                        pipe_broken = True
+                        break
+                    global_frame += 1
+            else:
+                n_total = ev['frames']
+                focus_x = anchor_by_key.get(ev['focus_key']) if ev['focus_key'] else None
+                shot = ev['shot']
+                overrides = ev['overrides']
+                for n in range(n_total):
+                    if timed_out.is_set() or time.monotonic() > deadline:
+                        raise RenderQualityError('Video encoding timed out. Retry the render.')
+                    blink = (global_frame % 67) in (31, 32)
+                    skey = ('react', shot, ev['focus_key'], tuple(sorted(overrides.items())), blink, ev['is_ending'])
+                    stage = stage_cache.get(skey)
+                    if stage is None:
+                        stage = renderer.compose_stage(
+                            active_key=None,
+                            speaker_emotion='neutral',
+                            mouth=0,
+                            gesture=0,
+                            blink=blink,
+                            is_ending=ev['is_ending'],
+                            override_emotions=overrides,
+                            focus_only=ev['focus_key'] if shot != 'wide' else None,
+                        )
+                        stage_cache.put(skey, stage, factory_stage.image_bytes(stage))
+                    progress = n / max(1, n_total - 1)
+                    zoom = (1.00 + 0.03 * progress) if shot == 'wide' else (1.62 + 0.05 * progress)
+                    frame_bytes = renderer.frame_from_stage(
+                        stage,
+                        shot=shot,
+                        focus_x=focus_x,
+                        zoom=zoom,
+                        caption_text=None,
+                    )
+                    try:
+                        proc.stdin.write(frame_bytes)
+                    except (BrokenPipeError, OSError):
+                        pipe_broken = True
+                        break
+                    global_frame += 1
+        if timed_out.is_set():
+            raise RenderQualityError('Video encoding timed out. Retry the render.')
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        remaining = max(0.1, deadline - time.monotonic())
+        try:
+            ret = proc.wait(timeout=remaining)
+        except subprocess.TimeoutExpired as exc:
+            raise RenderQualityError('Video encoding timed out. Retry the render.') from exc
+        if timed_out.is_set():
+            raise RenderQualityError('Video encoding timed out. Retry the render.')
+        stderr_file.close()
+        if ret != 0:
+            stderr_tail = stderr_path.read_bytes()[-8192:].decode('utf-8', 'replace')
+            raise subprocess.CalledProcessError(ret, cmd, stderr=stderr_tail)
+    except Exception:
+        watchdog.cancel()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        raise
+    finally:
+        watchdog.cancel()
+        stage_cache.clear()
+        renderer.close()
+        if proc.stdin and not proc.stdin.closed:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        if not stderr_file.closed:
+            stderr_file.close()
+        if proc.poll() is None:
+            proc.kill()
+        if proc.returncode is None:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+    _validate_video(complete, ffprobe_command='ffprobe' if ffmpeg_command == 'ffmpeg' else 'ffprobe')
+    complete.replace(output)
+
+
+def _append_silent_frames(target_samples, frame_count, fps, sample_rate):
+    count = int(round((frame_count / fps) * sample_rate))
+    target_samples.extend(0 for _ in range(count))
+
+
+def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='ffmpeg', voice_settings=None, content_type='workplace_skits', visual_style='illustrated', image_credentials=None, story_profile=None, language='en'):
+    import factory_cast
+
     original_script = script
     script = normalize_hindi(script)
     lines = dialogue_lines(script)
-    if re.search(r'[\u0900-\u097f]', script):
+    has_hindi = bool(re.search(r'[\u0900-\u097f]', script))
+    if has_hindi:
         if not features.check_feature('raqm'):
             raise RenderQualityError('Hindi captions require Pillow with RAQM text shaping. Install RAQM support before rendering.')
         if not (Path(__file__).with_name('fonts') / 'NotoSansDevanagari.ttf').is_file():
             raise RenderQualityError('Hindi captions require a Devanagari font. Install Noto Sans Devanagari before rendering.')
     emotions = _line_emotions(script)
-    scene = _workplace_scene(script) if content_type == 'workplace_skits' else 'office'
+    scene = factory_cast.resolve_scene(
+        script,
+        content_type=content_type,
+        story_profile=story_profile,
+    )
     title_match = re.search(r'^\s*Title:\s*(.+)$', script, re.IGNORECASE | re.MULTILINE)
-    title = title_match.group(1).strip().strip('"') if title_match else 'Office moments'
+    default_title = (
+        'एक छोटी कहानी' if has_hindi
+        else 'Fictional Mystery' if content_type == 'mystery_stories'
+        else 'Short Story' if content_type == 'custom_stories'
+        else 'Office Moments'
+    )
+    title = title_match.group(1).strip().strip('"') if title_match else default_title
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix='.skit-') as temporary:
         temp = Path(temporary)
-        speakers = _speaker_slots(lines, content_type)
-        cast = []
-        for speaker, _ in lines:
-            key = speaker.casefold()
-            if not any(name.casefold() == key for name, _ in cast):
-                cast.append((speaker, speakers[key]))
-        if visual_style not in {'illustrated', 'motion_comic'} or (visual_style == 'motion_comic' and content_type not in {'mystery_stories', 'custom_stories'}) or (content_type == 'custom_stories' and visual_style != 'motion_comic'):
+        resolved_cast = factory_cast.resolve_cast(
+            lines,
+            content_type=content_type,
+            voice_settings=voice_settings,
+            story_profile=story_profile,
+            language='hi' if has_hindi else language,
+        )
+        cast_by_key = {char['key']: char for char in resolved_cast}
+        cast = [(char['name'], char['slot']) for char in resolved_cast]
+
+        if visual_style not in {'illustrated', 'motion_comic'} or (visual_style == 'motion_comic' and content_type not in {'mystery_stories', 'custom_stories'}):
             raise RenderQualityError('Unsupported visual style for this project.')
-        art_dir = output.parent / _artwork_folder(original_script, voice_settings)
-        artwork = _generate_comic_art(script, cast, image_credentials, art_dir, voice_settings, content_type) if visual_style == 'motion_comic' else {}
-        inputs = [script, voice_settings, content_type, visual_style, speech_command, ffmpeg_command,
+
+        captions_enabled = bool((story_profile or {}).get('captions_enabled', True))
+        music_enabled = bool((story_profile or {}).get('music_enabled', True))
+        art_dir = output.parent / _artwork_folder(original_script, voice_settings, resolved_cast=resolved_cast if story_profile else None)
+        artwork = _generate_comic_art(script, cast, image_credentials, art_dir, voice_settings, content_type, resolved_cast=resolved_cast if story_profile else None) if visual_style == 'motion_comic' else {}
+        inputs = [script, voice_settings, story_profile, resolved_cast, content_type, visual_style, speech_command, ffmpeg_command,
                   hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                   [hashlib.sha256(path.read_bytes()).hexdigest() for path in artwork.values()]]
         cache_root = (output.parent.parent if output.parent.parent.name == 'factory' else output.parent) / '.render-stages'
@@ -722,15 +1191,16 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                 cached = stage / f'{index}.{suffix}'
                 if cached.is_file():
                     os.link(cached, temp / cached.name)
+
         reveal = _art_direction(script)[2]
-        segments = []
         if voice_settings and voice_settings['provider'] in {'kokoro', 'mithi'}:
             import factory_tts
             requests = []
+            valid_set = factory_tts.MITHI_VOICES if voice_settings['provider'] == 'mithi' else factory_tts.KOKORO_VOICES
             for idx, (speaker, text) in enumerate(lines):
-                speaker_id = speakers[speaker.casefold()]
-                voice = _voice_for_speaker(voice_settings, speaker_id)
-                if voice not in (factory_tts.MITHI_VOICES if voice_settings['provider'] == 'mithi' else factory_tts.KOKORO_VOICES):
+                char = cast_by_key[factory_cast._normalize_speaker_name(speaker)]
+                voice = char.get('voice') or _voice_for_speaker(voice_settings, char['slot'])
+                if voice not in valid_set:
                     raise factory_tts.SpeechError('Invalid voice selection.')
                 if (temp / f'{idx}.wav').exists() or (temp / f'{idx}.mp4').exists():
                     continue
@@ -741,70 +1211,57 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                                    input=json.dumps(requests).encode(), check=True, timeout=600, capture_output=True)
                 except (subprocess.SubprocessError, OSError) as exc:
                     raise factory_tts.SpeechError(f"{'Mithi' if voice_settings['provider'] == 'mithi' else 'Kokoro'} voice generation failed. Check the model installation and server memory.") from exc
+
+        line_wavs = []
+        segments = []
         for idx, (speaker, text) in enumerate(lines):
-            speaker_id = speakers[speaker.casefold()]
+            char = cast_by_key[factory_cast._normalize_speaker_name(speaker)]
+            speaker_id = char['slot']
             wav, segment = temp / f'{idx}.wav', temp / f'{idx}.mp4'
-            if segment.exists():
+            if artwork and segment.exists():
                 segments.append(segment)
                 continue
             if not wav.exists() and voice_settings and voice_settings['provider'] == 'google':
                 import factory_tts
-                voice = _voice_for_speaker(voice_settings, speaker_id)
+                voice = char.get('voice') or _voice_for_speaker(voice_settings, speaker_id)
                 factory_tts.synthesize(text, wav, voice)
             elif not wav.exists() and (not voice_settings or voice_settings['provider'] not in {'kokoro', 'mithi'}):
-                subprocess.run([speech_command, '-s', '155', '-p', str(40 + (speaker_id % 4) * 12),
-                                '-w', str(wav)], input=text.encode('utf-8'), check=True, timeout=60, capture_output=True)
+                _synthesize_offline_speech(speech_command, text, wav, char, language='hi' if has_hindi else language)
             _validate_speech(wav)
             _save_stage(wav, stage / wav.name)
-            captions = _caption_chunks(text)
-            if ''.join(''.join(captions).split()) != ''.join(text.split()):
-                raise RenderQualityError('The captions could not be matched to the dialogue. Retry the render.')
-            activity = _speech_poses(wav)
-            # Motion comics move artwork rather than mouth shapes; amplitude
-            # already provides the timing needed for caption placement.
-            poses = activity if artwork else _lip_sync_poses(wav, text)
-            activity = (activity + [0] * len(poses))[:len(poses)]
-            caption_positions = _caption_positions(captions, activity)
-            # A brief closed-mouth beat separates dialogue turns and avoids
-            # abrupt voice cuts. Both streams receive the same added length.
-            poses.append(0)
-            caption_positions.append(len(captions) - 1)
+            line_wavs.append(wav)
             if artwork:
+                captions = _caption_chunks(text)
+                if ''.join(''.join(captions).split()) != ''.join(text.split()):
+                    raise RenderQualityError('The captions could not be matched to the dialogue. Retry the render.')
+                activity = _speech_poses(wav)
+                caption_positions = _caption_positions(captions, activity)
+                caption_positions.append(len(captions) - 1)
                 _render_comic_segment(ffmpeg_command, temp, idx, speaker, title, captions,
-                                      caption_positions, wav, artwork, segment, reveal=reveal, content_type=content_type)
+                                      caption_positions, wav, artwork, segment, reveal=reveal, content_type=content_type, captions_enabled=captions_enabled)
                 _save_stage(segment, stage / segment.name)
                 segments.append(segment)
-                continue
-            manifest = temp / f'{idx}-poses.txt'
-            frame_names = []
-            rendered = {}
-            for n, mouth in enumerate(poses):
-                caption_index = caption_positions[n]
-                gesture = (n // 8) % 4
-                blink = n % 23 == 11
-                # Establish the scene before alternating speaker-focused shots.
-                shot = 'wide' if idx % 3 == 0 else 'close'
-                phase = min(15, n * 16 // max(1, len(poses))) if artwork else 0
-                key = (caption_index, mouth if not artwork else 0, gesture if not artwork else 0, blink if not artwork else False, shot, phase, bool(artwork and idx == 0 and n < len(poses) // 2))
-                if key not in rendered:
-                    frame = temp / f'{idx}-frame-{len(rendered)}.png'
-                    _draw_frame(frame, title, speaker, captions[caption_index], speaker_id,
-                                mouth_shape=mouth, gesture=gesture, blink=blink, cast=cast,
-                                shot=shot, emotion=emotions[idx], content_type=content_type,
-                                artwork=artwork.get('__cutaway__') if artwork and idx == 0 and n < len(poses) // 2 else artwork.get(speaker.lower()), motion_phase=phase,
-                                presentation=_voice_presentation(voice_settings, speaker_id) if content_type == 'workplace_skits' else None,
-                                scene=scene)
-                    rendered[key] = frame.name
-                frame_names.append(rendered[key])
-            manifest.write_text(''.join(f"file '{name}'\nduration 0.125\n" for name in frame_names) +
-                                f"file '{frame_names[-1]}'\n", encoding='utf-8')
-            subprocess.run([ffmpeg_command, '-v', 'error', '-y', '-f', 'concat', '-safe', '1',
-                            '-i', str(manifest), '-i', str(wav), '-r', '12', '-shortest', '-c:v', 'libx264',
-                            '-preset', 'ultrafast', '-threads', '1', '-pix_fmt', 'yuv420p',
-                            '-c:a', 'aac', '-af', 'adenorm,loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=0.125', '-ar', '24000', '-movflags', '+faststart', str(segment)],
-                           check=True, timeout=180, capture_output=True)
-            _save_stage(segment, stage / segment.name)
-            segments.append(segment)
+
+        if not artwork:
+            _render_illustrated_stage(
+                script=script,
+                original_script=original_script,
+                lines=lines,
+                emotions=emotions,
+                title=title,
+                cast=resolved_cast,
+                line_wavs=line_wavs,
+                output=output,
+                temp=temp,
+                ffmpeg_command=ffmpeg_command,
+                scene=scene,
+                captions_enabled=captions_enabled,
+                music_enabled=music_enabled,
+                hindi=has_hindi,
+            )
+            shutil.rmtree(stage, ignore_errors=True)
+            return
+
         manifest = temp / 'concat.txt'
         manifest.write_text(''.join(f"file '{part.name}'\n" for part in segments), encoding='utf-8')
         complete = temp / 'complete.mp4'
@@ -812,8 +1269,7 @@ def render(script, output_path, *, speech_command='espeak-ng', ffmpeg_command='f
                         '-i', str(manifest), '-c', 'copy', '-movflags', '+faststart', str(complete)],
                        check=True, timeout=120, capture_output=True)
         _validate_video(complete)
-        if visual_style == 'motion_comic':
-            # A quiet generated drone adds atmosphere without external music rights.
+        if visual_style == 'motion_comic' and music_enabled:
             mixed = temp / 'complete-with-ambience.mp4'
             subprocess.run([ffmpeg_command, '-v', 'error', '-y', '-i', str(complete),
                             '-f', 'lavfi', '-i', 'sine=frequency=58:sample_rate=24000',

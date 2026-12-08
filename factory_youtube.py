@@ -129,7 +129,7 @@ def install(app, library):
             raise HTTPException(503, 'Deployment in progress. Try again shortly.')
         with jobs_db._conn() as con:
             con.execute('BEGIN IMMEDIATE')
-            row = con.execute("SELECT i.channel_id,i.idea,s.script,s.revision,c.content_type FROM factory_ideas i "
+            row = con.execute("SELECT i.channel_id,i.idea,s.script,s.revision,c.content_type,COALESCE((SELECT language FROM factory_render_languages WHERE idea_id=r.idea_id AND revision=r.revision),(SELECT language FROM factory_script_languages WHERE idea_id=s.idea_id)) AS snapshot_language FROM factory_ideas i "
                 "JOIN factory_channels c ON c.id=i.channel_id JOIN factory_scripts s ON s.idea_id=i.id JOIN factory_renders r ON r.idea_id=i.id AND r.revision=s.revision "
                 "JOIN factory_review_queue q ON q.idea_id=i.id AND q.revision=s.revision "
                 "WHERE i.id=? AND i.status='approved' AND s.status='approved' AND q.status='approved'", (str(idea_id),)).fetchone()
@@ -162,7 +162,8 @@ def install(app, library):
                 title = row['idea'].strip()[:85]
                 metadata = {'title': title + ' #Shorts', 'description': row['script'][:1200]}
             else:
-                metadata = await asyncio.to_thread(factory_metadata.generate, row['idea'], row['script'], 'youtube', **({'content_type': row['content_type']} if row['content_type'] in {'mystery_stories', 'custom_stories'} else {}))
+                publish_language = factory_metadata.resolve_publish_language(row['snapshot_language'], row['script'])
+                metadata = await asyncio.to_thread(factory_metadata.generate, row['idea'], row['script'], 'youtube', **{**({'content_type': row['content_type']} if row['content_type'] in {'mystery_stories', 'custom_stories'} else {}), **({'language': publish_language} if publish_language == 'hi' else {})})
             client_id, client_secret = credentials()
             if not client_id or not client_secret:
                 raise ValueError('YouTube credentials are not configured')
