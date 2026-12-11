@@ -1,35 +1,63 @@
-# Content factory setup
+# Content factory
 
-Choose **Custom stories** when creating a project to use your own genre, tone, setting and illustration direction. The project prompt guides idea generation and scripts, and the generated visual direction guides motion-comic artwork. Custom stories currently use the motion-comic renderer and require Cloudflare Workers AI credentials. Existing workplace and mystery projects retain their original presets. Changing the direction affects future generations; existing scripts and renders retain their saved content.
+The content factory organizes each channel as a project with its own creative direction, language, schedule, publishing mode, account connections, and queue. The private workspace supports workplace skits, mystery stories, custom stories, and gaming clips. Create a project from the dashboard, configure it, connect the destination accounts, and generate or submit content.
 
-Each factory project has its own account connections, creative direction, daily target and publishing mode. Manual mode requires review. Automatic mode creates original workplace skits and publishes approved output without a further review, spaced across the connected accounts. The CPU renderer uses a two-character illustrated office scene with speaker highlighting, simple mouth, hand and blink animation, and captions over the scene. It is not a photorealistic or full character-animation system. Re-render existing skits to use the updated graphics.
+The host and its background workers must be running for generation and scheduled publishing. Credentials, platform permissions, quotas, and availability still apply. No setting guarantees successful delivery or audience reach.
 
-## Google Cloud voices
+## Story projects
 
-Enable the Cloud Text-to-Speech API and billing in a Google Cloud project, then provide application default credentials to the backend or set `GOOGLE_TTS_CREDENTIALS_JSON` to a service-account JSON credential. Keep the credential private and out of version control. Choose Google Cloud Neural2 and the character voices in the project's Voices tab. This workspace reserves characters before each request and stops at 750,000 characters per UTC month across all projects. Failed requests count conservatively. Usage from other applications or projects using the same Google Cloud billing account is not included in this counter; configure the appropriate Google Cloud quotas too. Changing voices affects the next render, so existing videos must be rendered again.
+Choose workplace skits, mystery stories, or custom stories. A custom project's prompt supplies its genre, setting, tone, and visual direction. Project language can be English or Hindi; the language also informs script and publishing metadata generation. AI output can still contain mistakes and should be checked when accuracy matters.
 
-## YouTube
+Choose a visual style in project settings:
 
-The private deployment can reuse `DRIVE_CLIENT_ID` and `DRIVE_CLIENT_SECRET`. Alternatively set `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET`. Enable the YouTube Data API for that Google Cloud project and add the exact authorized redirect URI configured in `YOUTUBE_OAUTH_REDIRECT_URI` (default `http://localhost:5175/api/factory/youtube/callback`). For a public deployment, configure your HTTPS origin and matching callback. In the factory project, connect the intended YouTube channel and grant the requested upload and channel-read permissions. Connecting Drive does not authorize YouTube.
+- **Illustrated:** local procedural characters and scenes. It supports workplace, mystery, and custom stories and does not need Cloudflare Workers AI. Scenes include office, break room, hallway, living room, outdoor, mystery, and studio, plus automatic selection.
+- **Motion comic:** AI-generated artwork with movement; available for mystery and custom stories. Configure Workers AI credentials described below. It is not full character animation.
 
-## Instagram
+Project story settings can define character names, roles, appearance, and voice assignments, alongside the scene, captions, and procedural music options. The illustrated renderer uses wide, speaker-focused, and reaction shots with speaker highlighting. It is a stylized renderer, not photorealistic animation. Caption timing is approximate rather than word-level alignment.
 
-An Instagram professional account and a Meta app with Instagram Login are required. Set `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_OAUTH_REDIRECT_URI` to your HTTPS origin followed by `/api/factory/instagram/callback`. Configure the same redirect in Meta's app dashboard and add the Instagram account to the app. `FACTORY_PUBLIC_SITE_URL` must be the externally reachable HTTPS origin of this deployment. Meta fetches the selected video through a random, temporary link, which expires and is revoked after processing.
+Changing settings affects later generations or renders. Existing exports are not replaced automatically; render again when a change should appear in a queued video. A new render creates a new version and library item, so check the queue and schedule after replacing a video.
+
+## Voices
+
+Choose voices in the project's voice settings. Providers have different language and installation requirements:
+
+- **Kokoro:** local English voices. The Docker image includes the model and runtime; no speech API key is required. Non-Docker installations need `requirements-kokoro.lock` and the model files; see the [Kokoro model release](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0).
+- **Mithi:** local Hindi voices. Set `ENABLE_MITHI=1` in `.env` before building the private Docker stack, then select the provider in the project. Its additional dependencies and models increase build size and resource needs.
+- **Google Cloud Text-to-Speech:** configure Google credentials and choose the appropriate language and available voice. Google Cloud billing and API setup are required. The app enforces its own monthly character counter; usage outside this workspace is not included.
+- **Offline fallback:** the installation includes an `espeak-ng` speech path. Voice quality differs from the neural options.
+
+Changing provider may clear incompatible saved character voice selections. Check the chosen voices before rendering. Hindi captions require a Devanagari font and Pillow RAQM shaping; the renderer reports an error if these are missing.
+
+## Cloudflare artwork for motion comics
+
+Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_WORKERS_AI_TOKEN` in the private `.env` and recreate the backend. The token needs access to Workers AI on the selected account. Provider limits and charges, if any, depend on your plan and usage. These credentials are not needed for illustrated stories.
+
+## Scheduling and publishing
+
+Configure a daily target, local posting times and an IANA time zone in the project. In automatic mode, eligible generated stories can move through the queue without a separate manual approval step. Manual mode lets the owner review and initiate publishing. The scheduler stores queued work, but a stopped host cannot process or publish until it is running again.
+
+YouTube and Instagram connections are per project. When both are connected, the scheduler can queue a story to both platforms at the same slot. Account eligibility, quotas, network failures, and platform processing can still make actual publication times differ. Automatic retries do not blindly repeat a publication with an uncertain outcome: check the destination before using a retry control to avoid duplicates.
+
+### YouTube
+
+Enable the YouTube Data API for your Google Cloud project. Set `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET`, or reuse `DRIVE_CLIENT_ID` and `DRIVE_CLIENT_SECRET`. Register the exact `YOUTUBE_OAUTH_REDIRECT_URI`; the private localhost default is `http://localhost:5175/api/factory/youtube/callback`. Connect the intended channel from each project's settings. A Drive connection alone does not authorize publishing.
+
+The Performance tab can show available metrics for publications recorded in this workspace. For additional YouTube Analytics, enable the YouTube Analytics API and use **Connect analytics** to authorize the same channel. Metrics can be delayed or unavailable, and platform API quotas apply.
+
+### Instagram
+
+Use an Instagram professional account and a configured Meta app. Set `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_OAUTH_REDIRECT_URI`, and `FACTORY_PUBLIC_SITE_URL`. The latter must be the externally reachable HTTPS origin; Meta needs to fetch the video through a temporary link. Register the exact callback ending in `/api/factory/instagram/callback` in Meta's app settings.
+
+`INSTAGRAM_CONFIG_ID` is optional and selects the Facebook Login for Business configuration flow when set; without it, the implementation uses Instagram authorization. Configure the permissions and app roles appropriate to that flow. Development-mode testing and live use have different Meta eligibility requirements. Connect the intended Instagram account in each project.
+
+## Gaming clip projects
+
+Add one or more YouTube video URLs to a gaming project and set a minimum predicted score from 0 to 100. The pipeline processes the sources and queues qualifying clips for YouTube when the project is configured for publishing. Source processing can fail because of access restrictions, cookies, network errors, or upstream availability. Score is an estimate and does not guarantee that a clip contains the desired player, fight, or moment. Only process content you have permission to use.
+
+This private factory queue is separate from the inherited [cloud-mode autopilot](architecture/autopilot.md).
 
 ## Operations
 
-An upload whose outcome is uncertain is not automatically repeated; check the destination account to avoid duplicates. Once you have verified that a video was not published, the story's retry control can clear the uncertain state. Automatic production stops after an error and can be retried from the project. Each re-render creates a new video version and a separate library item; previous exports remain available. The queue is persisted, and only one skit renders at a time; rendering requires at least 2 GB of free disk. The project target is a pacing goal, not a guarantee of successful posts. Gemini, Google, and Meta availability, credentials, account eligibility, and quotas still apply.
+The queue and project data are persisted on the host; back up the associated Docker volumes and connection settings before migrating. Never publish credentials or access tokens. Render and source files need sufficient free space, and longer sources can require substantial CPU, memory, and time. Automatic generation can stop on an error, so monitor project status and retry after resolving it.
 
-Automatic production generates three ideas and chooses the least similar to the project's recent ideas. It checks dialogue length and speaker count, retries malformed scripts, and stops with an error if no valid script is produced. Rendered speech is checked for silence, and finished files are checked for portrait video and an audio stream before they enter the queue. These mechanical checks do not judge humor, caption accuracy, loudness, or audience response. Existing queued videos are not re-rendered or rechecked by this change.
-
-The project Performance tab fetches basic metrics for up to 50 publications recorded by this workspace. YouTube provides available view, like, and comment counts; Instagram provides available like and comment counts. Missing or inaccessible counts appear as a dash. To enable YouTube watch time, average viewed percentage, engaged views, subscribers gained and individual retention charts, enable YouTube Analytics API in the OAuth client's Google Cloud project, then use **Connect analytics** in the Performance tab and authorize the same channel. Per-video subscribers gained only counts subscriptions from that video's watch page. View stayed-to-watch and swiped-away rates in YouTube Studio. An existing upload connection continues to work without the extra analytics permission. Analytics may be delayed or unavailable for individual videos, and only the first 20 YouTube publications receive aggregate watch metrics. Posts not recorded in the workspace are not included. Instagram data depends on the connected account's permissions. Refreshing fetches the current metrics from the platforms and consumes API requests.
-
-Automatic production refreshes performance at most once every 12 hours when it needs a new idea. When at least three YouTube videos have 50 views each, it uses the three ideas with the highest observed (likes + comments) / views as inspiration, alongside the project's own direction; otherwise it proceeds without performance feedback. This small-sample heuristic does not predict virality, and missing analytics do not stop production. Only observations from the last 30 days are used for idea selection.
-
-The renderer uses a consistent caption font size and wraps longer captions, holds captions during detected pauses, inserts a short beat between speakers, varies expressions by emotion, and rejects speech containing a very long silent gap. Characters and their office have illustrated detail while each shot stays focused on the person speaking. The script prompt asks for concrete workplace frustrations and distinct character goals; the automatic check rejects repeated substantial dialogue. Caption timing uses audio activity and approximate text weighting, not word-level forced alignment; review important videos for timing, pronunciation, and creative quality. The graphics remain illustrated rather than full character animation. Existing renders must be regenerated to pick up changes.
-
-## Kokoro offline voices
-
-Choose **Kokoro offline voices** in a project's Voices tab and select two of the 28 installed American and British English character voices. British voices use British English pronunciation. The quantized model runs on the server CPU without an API key. Each render starts a separate, two-thread speech process and releases its memory after synthesis. Existing renders do not change; render a new version to hear the selected voices. Kokoro does not provide Hindi voices in this configuration. The first Docker build downloads the pinned model files, adding about 115 MB; generation speed depends on server load. If voice generation fails, the project reports an error instead of silently switching voices.
-
-For a non-Docker installation, install `requirements-kokoro.lock` alongside the main requirements and set `KOKORO_MODEL_DIR` to a directory containing the upstream `kokoro-v1.0.int8.onnx` and `voices-v1.0.bin` model files. See the [Kokoro ONNX release](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0).
+Mechanical validation can detect some failures, such as missing audio or invalid video, but it cannot assess humor, pronunciation, visual quality, factual accuracy, or monetization eligibility. Platform data and performance feedback are incomplete and do not predict virality.

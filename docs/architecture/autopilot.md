@@ -1,4 +1,6 @@
-# Autopilot (`cloud/autopilot.py`, dashboard tab "Autopilot")
+# Upstream cloud autopilot (`cloud/autopilot.py`)
+
+This document covers the inherited cloud-mode autopilot, not the single-owner content factory. For story projects and gaming clip queues in the private workspace, see [Content factory](../content-factory.md). Cloud-mode dependencies and licensing apply.
 
 Cloud-only: every new video on the user's connected YouTube channel becomes clips
 on its own, and optionally the best ones are scheduled on their socials, one a

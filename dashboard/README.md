@@ -1,16 +1,17 @@
-# React + Vite
+# OpenShorts dashboard
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The dashboard is the React/Vite frontend for the OpenShorts workspace. It contains the clip workflow, editor, content-factory projects, publishing settings, and library views. The backend and renderer are separate services.
 
-Currently, two official plugins are available:
+For the complete authenticated single-owner stack, follow the [private workspace guide](../docs/private-workspace.md). For development with all three services, run `docker compose up --build` from the repository root and open <http://localhost:5175>.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+Frontend development commands (Node.js 20, matching CI):
 
-## React Compiler
+```sh
+cd dashboard
+npm ci
+npm run dev
+npm run lint
+npm run build
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+The Vite development server needs an accessible backend for API-backed features. A frontend-only build does not start the backend, renderer, or background publishing workers. Do not treat the development server as an authenticated production deployment.
