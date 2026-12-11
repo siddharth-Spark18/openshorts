@@ -98,3 +98,21 @@ def test_mystery_generation_requests_grounded_opening_and_resolved_clues(monkeyp
     assert 'first spoken line' in prompt
     assert 'two distinct concrete clues' in prompt
     assert 'resolution supported by those clues' in prompt
+
+
+def test_workplace_story_prompts_keep_short_conflict_and_payoff_guidance(monkeypatch):
+    calls = []
+    def generate_content(**kwargs):
+        calls.append(kwargs)
+        if kwargs['config'].response_mime_type == 'application/json':
+            return SimpleNamespace(text='["A manager cancels a raise and the employee changes the schedule"]')
+        return SimpleNamespace(text='Title: The raise\nBoss: No raise this year.\nWorker: Then no overtime either.')
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content), close=lambda: None)
+    monkeypatch.setattr(factory_story.genai, 'Client', lambda **kwargs: client)
+
+    factory_story.generate_ideas('Dry humor', 1, 'key')
+    factory_story.generate_script('A denied raise', 'key')
+    assert 'concrete request, decision, or consequence' in calls[0]['contents']
+    assert 'first spoken line' in calls[1]['contents']
+    assert 'without the title or backstory' in calls[1]['contents']
+    assert 'without explaining the joke or adding a spoken request' in calls[1]['contents']

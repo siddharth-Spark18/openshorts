@@ -239,6 +239,8 @@ def generate_ideas(
             else (
                 f'Create {count} distinct original workplace comedy ideas for short vertical videos. '
                 'Each should describe a specific relatable office conflict and a surprising comic payoff in one or two sentences. '
+                'Make the conflict immediately understandable without knowing the characters or company: a concrete request, decision, or consequence rather than abstract corporate jargon. '
+                'Favor an active choice and a satisfying reversal; vary the situation and outcome, not merely the job title. '
                 'Explore relatable frustrations around unfair favors, pay raises, unreasonable managers, HR policies, interns, office expenses, time off, interviews, and deadlines. '
                 'Vary the topic across ideas and respect the project direction. '
                 f'Give the characters different goals and a believable human reaction. {cast_note} '
@@ -286,13 +288,14 @@ def generate_script(
 
     prompt = (
         "Write an original, sharp, relatable workplace skit for a vertical animated short. "
-        "Aim for a naturally paced 30–55 second skit with two or three distinct characters, an immediate hook, escalating back-and-forth, and a memorable payoff, unless the project direction requests a different duration. Use roughly 60–165 spoken words as a guide, not a rigid limit. "
-        "Begin immediately with the specific relatable problem or an unexpected request in the first spoken line, with concrete stakes and no greetings or exposition; make that opening understandable right away. "
+        "Aim for a naturally paced 20–35 second skit with two or three distinct characters, unless the project direction requests a different duration. Use roughly 40–85 spoken words as a flexible guide, not a rigid limit. "
+        "The first spoken line must immediately present a concrete workplace conflict, decision, or unexpected request in everyday language that makes sense without the title or backstory. Start in the middle of the exchange, with no greetings, narration, or lengthy setup. "
         "Give each character a distinct goal and conversational voice. Build a believable back-and-forth: one person makes a specific request or claim, the other pushes back or flips the logic, and each line changes the leverage. "
-        "Land an earned, crisp closing payoff line that resolves the exchange cleanly—never explain the joke afterward. "
+        "Use short, natural lines and make the consequences specific; avoid stacking abstract corporate buzzwords, explaining the premise twice, or padding the exchange. "
+        "Land an earned, crisp closing payoff that follows from the conflict and resolves the exchange; end on that line without explaining the joke or adding a spoken request to like, comment, or subscribe. "
         f"{cast_note} {scene_note} "
         "Write grounded observational dialogue, like real people talking: natural contractions, one clear thought per line, and reactions that fit the stakes. "
-        "Return plain text only: a catchy, relatable Title: line, followed by a [Setting: ...] line, then 6–14 dialogue lines in the form Character: spoken words (each under 150 characters). "
+        "Return plain text only: a short, specific, relatable Title: line that makes the situation clear on its own, followed by a [Setting: ...] line, then 6–14 dialogue lines in the form Character: spoken words (each under 150 characters). "
         f"Use emotion cues after the colon where helpful: {emotions_list}. "
         "You may optionally include one [Reaction: Character emotion] line after a turning point or punchline for a silent reaction cut. "
         "Do not imitate existing characters or copyrighted scripts. "
